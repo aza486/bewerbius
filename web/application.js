@@ -1,0 +1,57 @@
+'use strict';
+(() => {
+  const el=id=>document.getElementById(id);
+  let busy=false, result=null, sequence=0, ready=false, prerequisites=false, savedProfile=null;
+  const status=(s='',kind='')=>{el('applicationStatus').textContent=s;el('applicationStatus').className=kind};
+  const select=el('applicationTemplate');
+  const feedback=(msg='',kind='')=>{el('applicationFeedback').textContent=msg;el('applicationFeedback').className=kind};
+  const showError=e=>{status(e.message,'error');feedback(e.message,'error')};
+  const pending=()=>dirty?'Die Vorlage hat ungespeicherte Änderungen. Bitte unter Vorlagen speichern.':window.bewerbiusProfilePending?.()?'Das Profil hat ungespeicherte Änderungen oder wird noch verarbeitet. Bitte unter Mein Profil speichern.':'';
+  el('applicationForm').addEventListener('invalid',e=>showError(Error('Bitte Pflichtfelder prüfen: '+e.target.validationMessage)),true);
+  async function describe(){const seq=++sequence,tid=select.value;ready=false;el('applicationSubmit').disabled=true;feedback();el('applicationRequirements').hidden=true;el('applicationConfig').textContent='';if(!tid){ready=false;el('applicationSubmit').disabled=true;return;}
+    try{const [c,check]=await Promise.all(['config','readiness'].map(async part=>(await api(`/editor/templates/${tid}/${part}`)).json()));if(seq!==sequence)return;
+      const n=c.rules.filter(r=>r.mode==='adapt'||r.mode==='generate').length,f=c.rules.filter(r=>r.mode==='field').length;
+      el('applicationConfig').textContent=`${n} KI-Abschnitte · ${f} dynamische Felder · gespeicherte Konfiguration`;
+      ready=prerequisites&&Boolean(n||f)&&check.ready;
+      const checklist=el('applicationRequirements');checklist.replaceChildren(make('strong',check.ready?'Pflichtfelder vollständig':'Pflichtfelder fehlen'),make('p',check.ready?'Alle erforderlichen Felder sind zugeordnet.':'Bitte unter Vorlagen zuordnen und speichern.','muted small'));
+      const grid=make('div',undefined,'requirement-grid');for(const f of check.required_fields){const ok=!check.missing_fields.includes(f);grid.append(make('span',`${ok?'✓':'○'} ${fields[f]}`,ok?'complete':'missing'))}checklist.append(grid);checklist.hidden=false;
+      if(!check.ready)showError(Error('Fehlende Pflichtfelder: '+check.missing_fields.map(f=>fields[f]).join(', ')+'.'));
+      const p=savedProfile?.personal_information||{};const values={applicant_name:[p.first_name,p.last_name].filter(Boolean).join(' '),applicant_email:p.email||'',applicant_phone:p.phone||'',applicant_address:p.address||''};
+      const missingProfile=[...new Set(c.rules.filter(r=>r.mode==='field'&&Object.hasOwn(values,r.field)&&!values[r.field].trim()).map(r=>r.field))];
+      if(missingProfile.length){ready=false;showError(Error('Fehlende Profilwerte: '+missingProfile.map(f=>fields[f]).join(', ')+'. Bitte unter Mein Profil ergänzen.'));}
+
+      if(!n&&!f){ready=false;showError(Error('Keine dynamischen Felder oder KI-Abschnitte gespeichert. Bitte Vorlage konfigurieren und speichern.'));}
+      if(pending()){ready=false;showError(Error(pending()));}
+      if(!busy)el('applicationSubmit').disabled=!ready;
+    }catch(e){if(seq===sequence)showError(e);}}
+  async function open(){
+    for(const id of ['templateWorkspace','templateLibrary','profileWorkspace'])el(id).hidden=true;
+    el('applicationWorkspace').hidden=false;
+    for(const id of ['navTemplates','navProfile','navGenerate']){el(id).classList.toggle('nav-active',id==='navGenerate');el(id).setAttribute('aria-pressed',String(id==='navGenerate'));}
+    try{const old=select.value;const [templates,config,profile]=await Promise.all(['/editor/templates','/applications/status','/profiles/current'].map(async url=>(await api(url)).json()));
+      select.replaceChildren();for(const t of templates.filter(t=>t.document_type==='cover_letter')){const o=make('option',t.name);o.value=t.template_id;select.append(o);}
+      if([...select.options].some(o=>o.value===old))select.value=old;
+      if(!select.options.length){const o=make('option','Keine Anschreibenvorlage gespeichert');o.value='';select.append(o);}
+      savedProfile=profile;prerequisites=Boolean(config.configured&&profile);
+      if(!busy){el('applicationSubmit').disabled=true;
+        if(!config.configured)status('n8n ist noch nicht konfiguriert. Bitte .env und Workflow gemäß README einrichten.','warning');
+        else if(!profile)status('Bitte zuerst unter Mein Profil ein Kompetenzprofil speichern.','warning');
+        else if(!select.value)status('Bitte zuerst eine Anschreibenvorlage importieren und konfigurieren.','warning');
+        else if(!result)status('Bereit. Gespeicherte Vorlagen und Profil werden verwendet.');}
+      await describe();
+    }catch(e){showError(e);el('applicationSubmit').disabled=true;}}
+  el('navGenerate').onclick=open;select.onchange=describe;
+  function clear(){result=null;el('applicationDownload').disabled=true;el('applicationResult').replaceChildren(make('p','Noch kein Anschreiben erstellt.','muted'));}
+  function addressPending(r){const root=el('applicationResult');root.replaceChildren(make('h2','Anschrift ergänzen'),make('p',r.company),make('p',r.message,'warning'));const input=make('textarea');input.rows=2;input.maxLength=401;input.placeholder='Musterstraße 1\n01234 Musterstadt';input.value=el('applicationAddress').value;const btn=make('button','Anschrift übernehmen und PDF erstellen','primary');btn.type='button';root.append(input,btn);status('Anschrift fehlt. Bitte im Ergebnis ergänzen.','warning');feedback('Anschrift fehlt. Die KI-Texte wurden bereits erstellt.','warning');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;el('applicationSubmit').disabled=true;try{const out=await(await api('/applications/complete-address',json('POST',{draft_id:r.draft_id,company_address:input.value.trim()}))).json();show(out);status('Anschreiben erstellt.','success');feedback('Anschreiben erstellt.','success');}catch(e){showError(e);}finally{busy=false;btn.disabled=false;el('applicationSubmit').disabled=!ready;}};}
+  function show(r){if(r.address_required){addressPending(r);return;}const root=el('applicationResult');root.replaceChildren();root.append(make('h2',r.company||'Anschreiben'),make('p',`Layoutprüfung bestanden · ${r.repair_attempts} automatische Absatzkorrektur(en)`,'muted small'));
+    for(const w of r.warnings)root.append(make('p',w,'warning'));
+    if(r.sources.length){root.append(make('h2','Recherchierte Quellen'));for(const s of r.sources){const a=make('a',s);a.href=s;a.target='_blank';a.rel='noopener noreferrer';const p=make('p');p.append(a);root.append(p);}}
+    root.append(make('h2','Bearbeitete Textbereiche'));
+    for(const item of r.replacements){const box=make('div',undefined,'profile-record');box.append(make('strong',`${item.label} · ${modes[item.mode]}`),make('p',item.text,'application-text'));root.append(box);}
+    result=r;el('applicationDownload').disabled=false;}
+  el('applicationForm').onsubmit=async e=>{e.preventDefault();if(busy)return;if(pending()){showError(Error(pending()));return;}if(!ready){showError(Error('Bitte zuerst die Voraussetzungen prüfen und speichern.'));return;}busy=true;feedback('Auftrag wird verarbeitet …');clear();const btn=el('applicationSubmit');btn.disabled=true;btn.textContent='Erstelle Anschreiben …';status('n8n recherchiert und schreibt. Die PDF wird anschließend lokal geprüft. Bitte dieses Browserfenster geöffnet lassen.');
+    const v=id=>el(id).value.trim();const payload={template_id:select.value,job:v('applicationJob'),url:v('applicationUrl'),company:v('applicationCompany'),contact:v('applicationContact'),job_title:v('applicationTitle'),salutation:v('applicationGreeting'),company_address:v('applicationAddress'),notes:v('applicationNotes'),consent:el('applicationConsent').checked};
+    try{const r=await(await api('/applications/generate',json('POST',payload))).json();show(r);if(!r.address_required){status('Anschreiben erstellt. Bitte Inhalte kontrollieren und PDF herunterladen.','success');feedback('Anschreiben erstellt.','success');}}
+    catch(e){showError(e);}finally{busy=false;btn.disabled=!ready;btn.textContent='Anschreiben erstellen';}};
+  el('applicationDownload').onclick=()=>{if(!result)return;const raw=atob(result.pdf_base64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);download(new Blob([bytes],{type:'application/pdf'}),'Bewerbius-Anschreiben.pdf');};
+})();

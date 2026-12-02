@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+*.pdf
+!examples/demo.pdf
+*.local.json
+
+docker-compose.override.yml
+
+.env.*
+!.env.example

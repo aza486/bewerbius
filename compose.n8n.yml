@@ -1,0 +1,10 @@
+# Optional existing n8n network; does not create, restart or reconfigure n8n.
+services:
+  pdf-engine:
+    networks:
+      - default
+      - n8n_shared
+networks:
+  n8n_shared:
+    external: true
+    name: ${BEWERBIUS_N8N_NETWORK:-n8n_n8n_network}

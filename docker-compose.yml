@@ -1,0 +1,20 @@
+services:
+  pdf-engine:
+    build: .
+    restart: unless-stopped
+    environment:
+      BEWERBIUS_N8N_URL: ${BEWERBIUS_N8N_URL:-}
+      BEWERBIUS_WEBHOOK_TOKEN: ${BEWERBIUS_WEBHOOK_TOKEN:-}
+    ports:
+      - "127.0.0.1:18084:8020"
+    volumes:
+      - templates:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+volumes:
+  templates:

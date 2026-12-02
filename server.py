@@ -1,0 +1,108 @@
+"""Local PDF, editor, profile and application API."""
+from pathlib import Path
+import os,re,tempfile
+from typing import Annotated
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+from pdf_engine import analyze,render,PDFError,MAX_BYTES
+
+app=FastAPI(title='Bewerbius – PDF Engine',version='0.4.8')
+DATA=Path(os.environ.get('TEMPLATE_DIR','data/templates'))
+class Edit(BaseModel):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    block_id: str=Field(pattern=r'^p\d+-b\d+$')
+    text: str=Field(max_length=20000)
+    area: tuple[float,float,float,float]|None=None
+    min_font_scale: float=Field(default=1,ge=.85,le=1)
+    allow_font_fallback: bool=False
+class RenderRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    template_id: str=Field(pattern=r'^[a-f0-9]{64}$')
+    edits: list[Edit]=Field(max_length=200)
+
+def get_data(tid):
+    if not re.fullmatch('[a-f0-9]{64}',tid): raise HTTPException(404,'Vorlage nicht gefunden.')
+    path=DATA/(tid+'.pdf')
+    if not path.is_file(): raise HTTPException(404,'Vorlage nicht gefunden.')
+    return path.read_bytes()
+
+def save(data):
+    result=analyze(data); DATA.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=DATA,delete=False) as f: f.write(data); tmp=Path(f.name)
+    try: os.replace(tmp,DATA/(result['template_id']+'.pdf'))
+    finally: tmp.unlink(missing_ok=True)
+    return result
+
+@app.get('/health')
+def health(): return {'ok':True,'version':'0.4.8','phase':4}
+
+@app.post('/analyze',openapi_extra={'requestBody':{'required':True,'content':{'application/pdf':{'schema':{'type':'string','format':'binary'}}}}})
+async def upload(request:Request):
+    data=bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>MAX_BYTES: raise HTTPException(413,'Maximal 20 MiB.')
+    try: return await run_in_threadpool(save,bytes(data))
+    except PDFError as e: raise HTTPException(422,e.problem)
+
+@app.get('/templates/{tid}')
+def get_template(tid:str):
+    try: return analyze(get_data(tid))
+    except PDFError as e: raise HTTPException(422,e.problem)
+
+@app.get('/templates/{tid}/pdf')
+def get_original(tid:str): return Response(get_data(tid),media_type='application/pdf',headers={'Cache-Control':'no-store'})
+
+@app.delete('/templates/{tid}')
+def delete_template(tid:str):
+    if not re.fullmatch('[a-f0-9]{64}',tid): raise HTTPException(404,'Vorlage nicht gefunden.')
+    (DATA/(tid+'.pdf')).unlink(missing_ok=True)
+    (DATA/(tid+'.json')).unlink(missing_ok=True)
+    return {'ok':True}
+
+def do_render(req): return render(get_data(req.template_id),[e.model_dump(exclude_none=True) for e in req.edits])
+@app.post('/preflight')
+def preflight(req:RenderRequest):
+    try:
+        _,report=do_render(req); return {'ok':True,'blocks':report}
+    except PDFError as e: return {'ok':False,'problem':e.problem}
+@app.post('/render')
+def generate(req:RenderRequest):
+    try: data,_=do_render(req)
+    except PDFError as e: raise HTTPException(422,e.problem)
+    return Response(data,media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="application.pdf"','Cache-Control':'no-store'})
+
+# Local editor assets, no external scripts or fonts.
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from editor import router
+app.include_router(router)
+from profiles import router as profile_router
+app.include_router(profile_router)
+from applications import router as application_router, TRACE, LOG
+from uuid import uuid4
+import time
+from fastapi.responses import JSONResponse
+@app.middleware('http')
+async def diagnostics(request,call_next):
+    trace=uuid4().hex[:12]; token=TRACE.set(trace); started=time.monotonic()
+    try:
+        try: response=await call_next(request)
+        except Exception as exc:
+            # Never log exception bodies, profile data or credentials.
+            LOG.error('bewerbius trace=%s unexpected=%s',trace,type(exc).__name__)
+            response=JSONResponse({'detail':{'code':'internal_error','message':'Interner Fehler. Bitte Server-Logs prüfen.'}},status_code=500)
+        response.headers['X-Bewerbius-Request-ID']=trace
+        if request.url.path.startswith(('/applications','/editor','/profiles','/analyze','/render','/preflight','/templates')):
+            LOG.info('bewerbius trace=%s method=%s route=%s status=%s duration_ms=%d',trace,request.method,getattr(request.scope.get('route'),'path','unknown'),response.status_code,int((time.monotonic()-started)*1000))
+        return response
+    finally: TRACE.reset(token)
+
+app.include_router(application_router)
+WEB=Path(__file__).resolve().parent/'web'
+app.mount('/assets',StaticFiles(directory=WEB),name='assets')
+@app.get('/',include_in_schema=False)
+def editor_home():
+    return FileResponse(WEB/'index.html',headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"})

@@ -1,0 +1,146 @@
+"""Persistent, local template editor. Existing low-level engine API stays compatible."""
+import json, math, os, tempfile, re
+from pathlib import Path
+from typing import Literal
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+import pymupdf as pdf
+from pdf_engine import analyze, render, open_pdf, PDFError
+
+router=APIRouter(prefix='/editor')
+FIELDS=('company_name','company_address','company_street','company_postal_city','job_title','salutation','date','applicant_name','applicant_email','applicant_phone','applicant_address')
+# Legacy split mappings remain usable; new templates use one address block.
+REQUIRED_FIELDS=('company_name','company_address','job_title','salutation','date')
+
+def readiness(c):
+    required=REQUIRED_FIELDS if c.document_type=='cover_letter' else ()
+    assigned={r.field for r in c.rules if r.mode=='field'}
+    if {'company_street','company_postal_city'} <= assigned: assigned.add('company_address')
+    missing=[f for f in required if f not in assigned]
+    return dict(ready=not missing,required_fields=list(required),assigned_fields=sorted(assigned),missing_fields=missing)
+
+class Rule(BaseModel):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    block_id:str=Field(pattern=r'^p\d+-b\d+$')
+    mode:Literal['locked','manual','field','adapt','generate']='locked'
+    label:str=Field(default='',max_length=120)
+    area:tuple[float,float,float,float]|None=None
+    field:str=Field(default='',max_length=60)
+    instruction:str=Field(default='',max_length=2000)
+    manual_text:str=Field(default='',max_length=20000)
+    min_font_scale:float=Field(default=1,ge=.85,le=1)
+    allow_font_fallback:bool=False
+class Configuration(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    name:str=Field(min_length=1,max_length=120)
+    document_type:Literal['cover_letter','resume','other']='cover_letter'
+    rules:list[Rule]=Field(max_length=3000)
+class Trial(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    replacements:dict[str,str]=Field(default_factory=dict,max_length=200)
+
+def data_dir():
+    import server
+    return server.DATA
+
+def original(tid):
+    import server
+    return server.get_data(tid)
+
+def safe_id(tid):
+    if not re.fullmatch('[a-f0-9]{64}',tid): raise HTTPException(404,'Vorlage nicht gefunden.')
+    return tid
+
+def config_path(tid): return data_dir()/(safe_id(tid)+'.json')
+def info(tid):
+    try: return analyze(original(tid))
+    except PDFError as e: raise HTTPException(422,e.problem)
+
+def index(a): return {b['id']:(p,b) for p in a['pages'] for b in p['blocks']}
+def default_config(tid): return {'name':'Vorlage '+tid[:8],'document_type':'cover_letter','rules':[]}
+def read_config(tid):
+    path=config_path(tid)
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else default_config(tid)
+
+def err(code,message,bid=None): raise HTTPException(422,dict(code=code,message=message,block_id=bid))
+
+def validate_config(c,a):
+    idx=index(a); used=set(); areas=[]
+    for r in c.rules:
+        bid=r.block_id
+        if bid not in idx or bid in used: err('invalid_block','Unbekannter oder doppelter Bereich.',bid)
+        used.add(bid); p,b=idx[bid]
+        if r.mode=='locked': continue
+        if not b['editable']: err('locked_block','Dieser Bereich ist technisch gesperrt.',bid)
+        if r.mode=='field' and r.field not in FIELDS: err('invalid_field','Bitte gültiges dynamisches Feld wählen.',bid)
+        area=pdf.Rect(r.area or b['area']); old=pdf.Rect(b['bbox'])
+        if not all(math.isfinite(x) for x in area) or area.is_empty or not pdf.Rect(0,0,p['width'],p['height']).contains(area) or not (area+(-.001,-.001,.001,.001)).contains(old): err('invalid_area','Fläche muss Originaltext enthalten und auf der Seite liegen.',bid)
+        for ob in p['blocks']:
+            if ob['id']!=bid and (area & pdf.Rect(ob['bbox'])).get_area()>max(.02,b['font_size']*.01): err('area_collision','Fläche überschneidet anderen Text.',bid)
+        for pg,other in areas:
+            if pg==p['page'] and (area & other).get_area()>.02: err('area_collision','Bearbeitungsflächen überschneiden sich.',bid)
+        areas.append((p['page'],area))
+    return c
+
+def atomic(path,value):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent,mode='w',encoding='utf-8',delete=False) as f:
+        json.dump(value,f,ensure_ascii=False,indent=2); tmp=Path(f.name)
+    try: os.replace(tmp,path)
+    finally: tmp.unlink(missing_ok=True)
+
+@router.get('/templates')
+def list_templates():
+    out=[]
+    for p in sorted(data_dir().glob('*.pdf'),key=lambda p:p.stat().st_mtime,reverse=True):
+        if not re.fullmatch('[a-f0-9]{64}',p.stem): continue
+        c=read_config(p.stem); out.append(dict(template_id=p.stem,name=c['name'],document_type=c['document_type']))
+    return out
+@router.get('/templates/{tid}/config')
+def get_config(tid:str):
+    original(tid); return read_config(tid)
+@router.get('/requirements')
+def requirements(): return {'cover_letter':list(REQUIRED_FIELDS)}
+
+@router.get('/templates/{tid}/readiness')
+def template_readiness(tid:str):
+    c=validate_config(Configuration.model_validate(read_config(tid)),info(tid))
+    return readiness(c)
+
+@router.put('/templates/{tid}/config')
+def set_config(tid:str,c:Configuration):
+    validate_config(c,info(tid)); value=c.model_dump(mode='json'); atomic(config_path(tid),value); return value
+@router.get('/templates/{tid}/pages/{page_number}.png')
+def preview(tid:str,page_number:int):
+    try:
+        with open_pdf(original(tid)) as d:
+            if not 1<=page_number<=len(d): raise HTTPException(404,'Seite nicht gefunden.')
+            p=d[page_number-1]; scale=min(2.0,1800/max(p.rect.width,p.rect.height)); pix=p.get_pixmap(matrix=pdf.Matrix(scale,scale),alpha=False,annots=False)
+            return Response(pix.tobytes('png'),media_type='image/png',headers={'Cache-Control':'no-store'})
+    except PDFError as e: raise HTTPException(422,e.problem)
+
+def trial_edits(tid,trial):
+    a=info(tid); c=validate_config(Configuration.model_validate(read_config(tid)),a); rules={r.block_id:r for r in c.rules}; idx=index(a)
+    for bid,text in trial.replacements.items():
+        if bid not in rules or rules[bid].mode=='locked' or not idx[bid][1]['editable']: err('locked_block','Nicht zur Bearbeitung freigegeben.',bid)
+        if len(text)>20000: err('invalid_text','Text zu lang.',bid)
+    edits=[]
+    for bid,r in rules.items():
+        if r.mode=='locked': continue
+        text=trial.replacements.get(bid,r.manual_text if r.mode=='manual' else None)
+        if text is None: continue
+        if text==idx[bid][1]['text']: continue
+        edits.append(dict(block_id=bid,text=text,area=r.area or idx[bid][1]['area'],min_font_scale=r.min_font_scale,allow_font_fallback=r.allow_font_fallback))
+    if len(edits)>200: err('too_many_edits','Maximal 200 Änderungen pro PDF.')
+    return edits
+@router.post('/templates/{tid}/preflight')
+def editor_preflight(tid:str,trial:Trial):
+    try:
+        _,report=render(original(tid),trial_edits(tid,trial)); return {'ok':True,'blocks':report}
+    except PDFError as e: return {'ok':False,'problem':e.problem}
+@router.post('/templates/{tid}/render')
+def editor_render(tid:str,trial:Trial):
+    try: data,_=render(original(tid),trial_edits(tid,trial))
+    except PDFError as e: raise HTTPException(422,e.problem)
+    return Response(data,media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="application.pdf"','Cache-Control':'no-store'})

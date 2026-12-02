@@ -1,0 +1,17 @@
+.git
+.venv
+__pycache__
+data
+.pytest_cache
+*.pdf
+examples
+tests
+
+workflows
+docs
+compose.n8n.yml
+docker-compose.override.yml
+.env.example
+
+.env
+.env.*

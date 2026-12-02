@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "personal_information": {
+    "first_name": "Alex",
+    "last_name": "Beispiel",
+    "profession": "Kaufmännische Assistenz"
+  },
+  "summary": "Erfahrung in der Organisation von Büroabläufen und der Pflege von Bestandsdaten.",
+  "skills": [
+    {
+      "name": "Excel",
+      "category": "Office",
+      "level": "intermediate",
+      "description": "Tabellen und einfache Auswertungen erstellen"
+    },
+    {
+      "name": "Kundenkommunikation",
+      "category": "Kommunikation",
+      "level": "unspecified"
+    }
+  ],
+  "work_experience": [
+    {
+      "employer": "Musterbetrieb",
+      "role": "Büroassistenz",
+      "start": "2024-01",
+      "current": true,
+      "achievements": [
+        "Pflege von Bestandslisten und Koordination von Terminen"
+      ]
+    }
+  ],
+  "education": [
+    {
+      "institution": "Beispielschule",
+      "qualification": "Kaufmännische Ausbildung",
+      "end": "2023"
+    }
+  ],
+  "projects": [
+    {
+      "name": "Digitale Bestandsliste",
+      "status": "completed",
+      "description": "Papierbasierte Liste in eine Tabelle übertragen.",
+      "technologies": [
+        "Excel"
+      ],
+      "achievements": [
+        "Einheitliche Datenstruktur eingeführt"
+      ]
+    }
+  ],
+  "certifications": [],
+  "languages": [
+    {
+      "name": "Deutsch",
+      "level": "native"
+    }
+  ],
+  "preferences": {
+    "language": "de",
+    "writing_style": "Sachlich und natürlich",
+    "invent_experience": false
+  }
+}

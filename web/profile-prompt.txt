@@ -1,0 +1,29 @@
+Erstelle aus meinen von mir bestätigten Angaben ein JSON-Kompetenzprofil für Bewerbius (Schema-Version 1.0). Stelle bei fehlenden Informationen gegebenenfalls Rückfragen. Gib erst nach meiner Bestätigung ausschließlich ein gültiges JSON-Objekt aus, ohne Markdown.
+
+Ich gebe dir mein bisheriges Kompetenzprofil, Notizen, Lebenslaufdaten oder Stichpunkte. Verwende ausschließlich diese Informationen. Erfinde keine Skills, Einstufungen, Zeiträume, Leistungen, Tätigkeiten, Abschlüsse oder persönlichen Daten. Wenn etwas unbekannt ist, lasse optionale Felder weg, nutze leere Listen oder den ausdrücklich erlaubten Wert "unspecified". Setze keine geschätzten Erfahrungsjahre ein. Kein API-Key, keine Passwörter oder unnötigen privaten Angaben aufnehmen.
+
+Struktur:
+{
+  "schema_version": "1.0",
+  "personal_information": {},
+  "skills": [],
+  "work_experience": [],
+  "education": [],
+  "projects": [],
+  "certifications": [],
+  "languages": [],
+  "preferences": {"language":"de","invent_experience":false}
+}
+
+Erlaubte Felder pro Abschnitt (nur die genannten Schlüssel verwenden):
+- personal_information: first_name, last_name, profession, email, phone, address, website (alle optional, Text).
+- summary (optional auf oberster Ebene): kurze faktische Zusammenfassung.
+- skills: name (Pflicht), category, level (beginner/intermediate/advanced/expert/unspecified), experience_years (Zahl), description.
+- work_experience: employer und role (Pflicht), start, end, current (Boolean), description, achievements (Liste aus Texten). Bei current=true kein end.
+- education: institution und qualification (Pflicht), start, end, description.
+- projects: name (Pflicht), description, role, status (planned/ongoing/completed/unspecified), technologies und achievements (Listen aus Texten), url.
+- certifications: name (Pflicht), issuer, date.
+- languages: name (Pflicht), level (A1/A2/B1/B2/C1/C2/native/unspecified).
+- preferences: language (de/en), writing_style (Text), invent_experience (immer false).
+
+Datumsfelder nur als YYYY oder YYYY-MM; wenn nicht bekannt, weglassen. Nicht zutreffende optionale Felder weglassen. Listen enthalten Objekte (technologies/achievements enthalten Texte). Keine zusätzlichen Schlüssel oder Platzhalterdaten. Verwende die tatsächlich bestätigten Angaben. Ich überprüfe das Ergebnis vor dem Import.
