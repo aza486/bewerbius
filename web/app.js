@@ -4,6 +4,8 @@ const modes={locked:'Gesperrt',manual:'Manuell',field:'Dynamisches Feld',adapt:'
 const types={cover_letter:'Anschreiben',resume:'Lebenslauf',other:'Sonstiges'};
 const fields={company_name:'Unternehmen',company_address:'Anschrift',company_street:'Straße / Hausnummer (Altbestand)',company_postal_city:'PLZ / Ort (Altbestand)',job_title:'Stellenbezeichnung',salutation:'Anrede',date:'Datum',applicant_name:'Name',applicant_email:'E-Mail',applicant_phone:'Telefon',applicant_address:'Adresse'};
 let requiredPolicy=null;
+let quickChoice=null, dragChoice=null;
+const quickButtons=new Map();
 let info=null, config=null, rules=new Map(), trials=new Map(), page=0, selected=null, dirty=false,busy=false;
 const setStatus=(s='',kind='')=>{$('status').textContent=s;$('status').className=kind};
 function problem(d){if(typeof d==='string')return d;if(Array.isArray(d))return d.map(x=>`${x.loc?.join('.')}: ${x.msg}`).join('\n');return `${d?.message||JSON.stringify(d)}${d?.block_id?' ('+d.block_id+')':''}${d?.target_lines!==undefined?' · Ziel: '+d.target_lines+' Zeilen'+(d.actual_lines!=null?' · Ist: '+d.actual_lines+' Zeilen':''):d?.max_lines!==undefined?' · Max. '+d.max_lines+' Zeilen':''}`}
@@ -27,13 +29,93 @@ function paintRequirements(){
 }
 function current(){return info?.pages[page].blocks.find(b=>b.id===selected)}
 function payload(){return {name:$('name').value.trim(),document_type:$('type').value,rules:[...rules.values()].filter(r=>r.mode!=='locked'||r.label).map(r=>({...r,area:r.area?.map(Number)||null}))}}
-function setBusy(on){busy=on;for(const id of ['save','render','preflight','delete','export','file'])$(id).disabled=on;$('editor').inert=on;$('templates').inert=on;document.body.style.cursor=on?'progress':''}
+function setBusy(on){busy=on;if(on)clearQuick();for(const id of ['save','render','preflight','delete','export','file'])$(id).disabled=on;$('editor').inert=on;$('templates').inert=on;document.body.style.cursor=on?'progress':''}
 async function run(fn){if(busy)return;setBusy(true);try{await fn()}catch(e){setStatus(e.message,'error')}finally{setBusy(false)}}
 async function library(){if(!requiredPolicy)requiredPolicy=await(await api('/editor/requirements')).json();paintRequirements();const arr=await (await api('/editor/templates')).json();$('templates').replaceChildren();for(const t of arr){const el=make('button',undefined,'template'+(t.template_id===info?.template_id?' active':''));el.append(make('span',t.name),make('small',types[t.document_type]||t.document_type));el.onclick=()=>{if(confirmLeave())run(()=>load(t.template_id))};$('templates').append(el)}}
 async function load(id,loaded=null){const a=loaded||await (await api('/templates/'+id)).json();const c=await (await api(`/editor/templates/${id}/config`)).json();info=a;config=c;rules=new Map(c.rules.map(r=>[r.block_id,r]));trials=new Map();page=0;selected=null;$('name').value=c.name;$('type').value=c.document_type;$('search').value='';$('empty').hidden=true;$('editor').hidden=false;$('warnings').hidden=!a.warnings.length;$('warnings').textContent=a.warnings.join('\n');clean();showPage();await library();setStatus(`${a.block_count} Textbereiche auf ${a.pages.length} Seite(n) erkannt.`)}
 function place(el,area,p){const [x0,y0,x1,y1]=area;Object.assign(el.style,{left:`${x0/p.width*100}%`,top:`${y0/p.height*100}%`,width:`${(x1-x0)/p.width*100}%`,height:`${(y1-y0)/p.height*100}%`})}
 function showPage(){const p=info.pages[page];$('page').textContent=`${page+1} / ${info.pages.length}`;$('prev').disabled=page===0;$('next').disabled=page===info.pages.length-1;$('count').textContent=`${p.blocks.length} Bereiche auf dieser Seite`;$('sheet').style.aspectRatio=`${p.width} / ${p.height}`;$('image').src=`${ep()}/pages/${p.page}.png`;$('image').style.aspectRatio=`${p.width} / ${p.height}`;selected=p.blocks[0]?.id||null;paint();detail()}
-function paint(){if(!info)return;const p=info.pages[page],q=$('search').value.toLowerCase();$('overlays').replaceChildren();$('blocks').replaceChildren();for(const b of p.blocks){const r=rule(b);const title=r.label||b.text.replace(/\s+/g,' ');const el=make('button',undefined,`region ${r.mode}${b.id===selected?' active':''}`);el.dataset.id=b.id;el.title=`${b.id}: ${title}`;el.setAttribute('aria-label',el.title);el.setAttribute('aria-pressed',String(b.id===selected));place(el,b.bbox,p);el.onclick=()=>select(b.id,true);$('overlays').append(el);if(q&&!`${b.text} ${r.label} ${b.id}`.toLowerCase().includes(q))continue;const item=make('button',undefined,`block ${r.mode}${b.id===selected?' active':''}`);item.dataset.id=b.id;const content=make('span',undefined,'snippet');content.append(make('span',title),make('small',`${b.id} · ${modes[r.mode]}${!b.editable?' · technisch gesperrt':''}`));item.append(make('span',undefined,'dot'),content);item.onclick=()=>select(b.id,false);$('blocks').append(item)}const b=current();if(b){const r=rule(b);if(r.mode!=='locked'){const box=make('div',undefined,`area-outline ${r.mode}`);place(box,r.area||b.area,p);$('overlays').append(box)}}}
+function quickRule(r,choice){
+  if(!choice||!['locked','manual','field','adapt','generate'].includes(choice.mode))return null;
+  if(choice.mode==='field'&&(!Object.hasOwn(fields,choice.field)||['company_street','company_postal_city'].includes(choice.field)))return null;
+  return {...r,mode:choice.mode,...(choice.mode==='field'?{field:choice.field}:{})};
+}
+function quickAllowed(b,choice){return !!b&&!!choice&&(b.editable||choice.mode==='locked')}
+function quickLabel(choice){return choice.mode==='field'?fields[choice.field]:modes[choice.mode]}
+function quickModeLabel(r){return r.mode==='field'&&r.field?fields[r.field]||modes.field:modes[r.mode]}
+function quickMessage(message='Ziehe ein Werkzeug auf einen Textblock oder wähle es per Klick und klicke anschließend auf den Textblock.'){
+  const hint=$('quickHint');if(hint)hint.textContent=message;
+}
+function clearDrag(){
+  dragChoice=null;
+  document.querySelectorAll('.quick-drop,.quick-forbidden').forEach(e=>e.classList.remove('quick-drop','quick-forbidden'));
+}
+function setQuick(choice){
+  quickChoice=choice;
+  for(const [key,button] of quickButtons)button.setAttribute('aria-pressed',String(!!choice&&key===choice.key));
+  $('editor').classList.toggle('quick-armed',!!choice);
+  quickMessage(choice?quickLabel(choice)+' ausgewählt. Textblock anklicken; Esc beendet die Schnellzuordnung.':undefined);
+}
+function clearQuick(){clearDrag();setQuick(null)}
+function applyQuick(b,choice,scroll){
+  if(busy||!info||!b||!info.pages[page].blocks.some(x=>x.id===b.id))return;
+  if(!quickAllowed(b,choice)){quickMessage('Dieser Textbereich ist technisch gesperrt.');return}
+  const before=rule(b),after=quickRule(before,choice);
+  if(!after)return;
+  if(before.mode===after.mode&&(after.mode!=='field'||before.field===after.field)){
+    select(b.id,scroll);quickMessage('Bereits zugeordnet: '+quickLabel(choice));return;
+  }
+  if(after.mode==='field'){
+    const existing=[...rules.values()].filter(r=>r.block_id!==b.id&&r.mode==='field'&&(r.field===after.field||
+      (after.field==='company_address'&&['company_street','company_postal_city'].includes(r.field))));
+    if(existing.length&&!confirm('Dieses dynamische Feld ist bereits '+existing.map(r=>r.block_id).join(', ')+' zugeordnet. Zusätzlich diesem Textblock zuordnen?'))return;
+  }
+  rules.set(b.id,after);change();select(b.id,scroll);
+  quickMessage(b.id+' · '+quickLabel(choice)+' zugeordnet. Änderungen noch speichern.');
+}
+function attachQuickTarget(el,b,scroll){
+  el.onclick=()=>quickChoice?applyQuick(b,quickChoice,scroll):select(b.id,scroll);
+  el.addEventListener('dragover',e=>{
+    if(!dragChoice||busy)return;
+    e.preventDefault();
+    const allowed=quickAllowed(b,dragChoice);
+    e.dataTransfer.dropEffect=allowed?'copy':'none';
+    el.classList.toggle('quick-drop',allowed);el.classList.toggle('quick-forbidden',!allowed);
+  });
+  el.addEventListener('dragleave',e=>{
+    if(!e.relatedTarget||!el.contains(e.relatedTarget))el.classList.remove('quick-drop','quick-forbidden');
+  });
+  el.addEventListener('drop',e=>{
+    if(!dragChoice)return;
+    e.preventDefault();e.stopPropagation();
+    const choice=dragChoice;clearDrag();applyQuick(b,choice,scroll);
+  });
+}
+function initQuick(){
+  const groups=[
+    ['quickFields',Object.keys(fields).filter(f=>!['company_street','company_postal_city'].includes(f)).map(field=>({mode:'field',field,key:'field:'+field,label:fields[field]}))],
+    ['quickModes',[{mode:'locked',label:'Original sperren'},{mode:'adapt',label:'KI anpassen'},{mode:'generate',label:'KI neu schreiben'},{mode:'manual',label:'Manuell'}].map(t=>({...t,key:t.mode}))]
+  ];
+  for(const [id,choices] of groups){
+    for(const choice of choices){
+      const button=make('button',choice.label,'quick-tool '+choice.mode);
+      button.type='button';button.draggable=true;button.setAttribute('aria-pressed','false');
+      button.title=choice.label+' · ziehen oder anklicken';
+      button.onclick=()=>setQuick(quickChoice?.key===choice.key?null:choice);
+      button.addEventListener('dragstart',e=>{
+        if(busy){e.preventDefault();return}
+        dragChoice=choice;e.dataTransfer.setData('application/x-bewerbius-assignment',choice.key);e.dataTransfer.effectAllowed='copy';
+        quickMessage(quickLabel(choice)+' auf einen erkannten Textblock ziehen.');
+      });
+      button.addEventListener('dragend',()=>{clearDrag();quickMessage(quickChoice?quickLabel(quickChoice)+' ausgewählt. Textblock anklicken; Esc beendet die Schnellzuordnung.':undefined)});
+      quickButtons.set(choice.key,button);$(id).append(button);
+    }
+  }
+  $('quickCancel').onclick=clearQuick;
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(quickChoice||dragChoice)){clearQuick();e.preventDefault()}});
+  for(const id of ['navTemplates','navProfile','navGenerate'])$(id).addEventListener('click',clearQuick);
+}
+function paint(){if(!info)return;const p=info.pages[page],q=$('search').value.toLowerCase();$('overlays').replaceChildren();$('blocks').replaceChildren();for(const b of p.blocks){const r=rule(b);const title=r.label||b.text.replace(/\s+/g,' ');const el=make('button',undefined,`region ${r.mode}${b.id===selected?' active':''}`);el.dataset.id=b.id;el.title=`${b.id}: ${title} · ${quickModeLabel(r)}`;el.setAttribute('aria-label',el.title);el.setAttribute('aria-pressed',String(b.id===selected));place(el,b.bbox,p);attachQuickTarget(el,b,true);$('overlays').append(el);if(q&&!`${b.text} ${r.label} ${b.id}`.toLowerCase().includes(q))continue;const item=make('button',undefined,`block ${r.mode}${b.id===selected?' active':''}`);item.dataset.id=b.id;const content=make('span',undefined,'snippet');content.append(make('span',title),make('small',`${b.id} · ${quickModeLabel(r)}${!b.editable?' · technisch gesperrt':''}`));item.append(make('span',undefined,'dot'),content);attachQuickTarget(item,b,false);$('blocks').append(item)}const b=current();if(b){const r=rule(b);if(r.mode!=='locked'){const box=make('div',undefined,`area-outline ${r.mode}`);place(box,r.area||b.area,p);$('overlays').append(box)}}}
 function select(id,scroll){selected=id;paint();detail();if(scroll){const e=[...$('blocks').children].find(x=>x.dataset.id===id);if(e)e.scrollIntoView({block:'nearest',inline:'nearest'})}}
 function detail(){const b=current();$('detail').hidden=!b;if(!b)return;const r=rule(b);$('blockTitle').textContent=b.id;$('technical').textContent=b.editable?'Bearbeitbar':'Technisch gesperrt';$('label').value=r.label;$('original').value=b.text;$('metrics').textContent=`${b.font} · ${b.font_size.toFixed(2)} pt · ${b.line_count} Zeilen · ca. ${b.estimated_characters} Zeichen (automatische Fläche, Orientierung)`;$('mode').value=r.mode;$('mode').disabled=!b.editable;$('fieldBox').hidden=r.mode!=='field';for(const o of $('field').options){if(['company_street','company_postal_city'].includes(o.value))o.hidden=o.value!==r.field;};$('field').value=r.field||'';$('instructionBox').hidden=!['adapt','generate'].includes(r.mode);$('instruction').value=r.instruction;$('editBox').hidden=r.mode==='locked';$('textLabel').textContent=r.mode==='manual'?'Manueller Ersatztext':'Optionaler Testtext';$('text').value=r.mode==='manual'?r.manual_text:(trials.get(b.id)||'');$('textHelp').textContent=r.mode==='manual'?'Wird in der Konfiguration gespeichert. Leerer Text entfernt den Bereich.':'Nur für diesen Test; leer lässt den Originaltext stehen. Keine KI-Anfrage.';$('scale').value=String(r.min_font_scale);$('fallback').checked=r.allow_font_fallback;$('coords').replaceChildren();(r.area||b.area).forEach((val,i)=>{const label=make('label',['Links (pt)','Oben (pt)','Rechts (pt)','Unten (pt)'][i]);const input=make('input');input.type='number';input.step='0.0001';input.value=val;input.onchange=()=>{if(input.value===''||!Number.isFinite(input.valueAsNumber)){input.value=(r.area||b.area)[i];return}r.area=[...(r.area||b.area)];r.area[i]=input.valueAsNumber;change();paint()};label.append(input);$('coords').append(label)})}
 const chooseField=make('option','Bitte Feld wählen …');chooseField.value='';$('field').append(chooseField);
@@ -53,4 +135,5 @@ $('delete').onclick=()=>{if(confirm('PDF und Konfiguration endgültig vom Server
 function testPayload(){return {replacements:Object.fromEntries([...trials].filter(([id])=>rules.has(id)&&!['locked','manual'].includes(rules.get(id).mode)))}}
 async function test(render){await save(false);setStatus('Layout wird geprüft …');const req=testPayload(),p=await(await api(`${ep()}/preflight`,json('POST',req))).json();if(!p.ok){setStatus(problem(p.problem),'error');return}if(render){const r=await api(`${ep()}/render`,json('POST',req));download(await r.blob(),'test-bewerbung.pdf')}setStatus(`Layout passt. ${p.blocks.length} geänderte(r) Bereich(e).${p.blocks.length?'\n'+p.blocks.map(b=>`${b.block_id}: ${b.lines} Zeilen · ${b.font_size} pt · ${b.font}${b.font_fallback?' (Ersatzschrift)':''}`).join('\n'):' Keine Textänderung eingetragen.'}`,'success')}
 $('preflight').onclick=()=>run(()=>test(false));$('render').onclick=()=>run(()=>test(true));window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+initQuick();
 run(library);
