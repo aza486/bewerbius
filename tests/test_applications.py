@@ -297,3 +297,51 @@ def test_natural_style_and_branding():
     c=TestClient(server.app)
     assert '/assets/developer-logo.svg' in c.get('/').text
     assert c.get('/assets/developer-logo.svg').status_code==200
+
+
+def test_result_editor_revises_text_without_ai_or_template_changes(setup,monkeypatch):
+    c,p,_=setup
+    calls=[]
+    monkeypatch.setattr(app,'call_n8n',lambda payload:(calls.append(payload) or response()))
+    generated=generate(c,p)
+    assert generated.status_code==200,generated.text[:300]
+    v=generated.json()
+    rid=v['result_id']
+    assert v['revision']==0 and v['page_count']==1
+    assert len(calls)==1
+    png=c.get('/applications/result/'+rid+'/pages/1.png')
+    assert png.status_code==200 and png.content.startswith(b'\x89PNG')
+    endpoint='/applications/revise'
+    request={'result_id':rid,'revision':0,'replacements':{'p1-b009':'Mitarbeit'}}
+    revised=c.post(endpoint,json=request)
+    assert revised.status_code==200,revised.text[:300]
+    out=revised.json()
+    assert out['revision']==1 and out['result_id']==rid and len(calls)==1
+    assert out['layout']==v['layout']
+    assert next(x for x in out['replacements'] if x['block_id']=='p1-b009')['text']=='Mitarbeit'
+    with pdf.open(stream=base64.b64decode(out['pdf_base64']),filetype='pdf') as d:
+        assert 'Mitarbeit' in d[0].get_text()
+        assert 'Alex Beispiel' in d[0].get_text()
+    assert c.get('/templates/'+p['template_id']+'/pdf').content==DEMO
+    assert c.get('/editor/templates/'+p['template_id']+'/config').json()['rules'][-1]['manual_text']=='Teamarbeit'
+    assert c.post(endpoint,json=request).status_code==409
+    locked=c.post(endpoint,json={**request,'revision':1,'replacements':{'p1-b001':'Nicht erlaubt'}})
+    assert locked.status_code==422 and locked.json()['detail']['code']=='locked_block'
+    invalid=c.post(endpoint,json={**request,'revision':1,'replacements':{BID:'Viel zu langer Text. '*60}})
+    assert invalid.status_code==422 and len(calls)==1
+    assert app.RESULTS[rid]['revision']==1
+    assert app.RESULTS[rid]['pdf']==base64.b64decode(out['pdf_base64'])
+    again=c.post(endpoint,json={**request,'revision':1,'replacements':{'p1-b009':'Teamarbeit'}})
+    assert again.status_code==200 and again.json()['revision']==2
+    assert len(calls)==1
+
+def test_result_editor_expired(setup,monkeypatch):
+    c,p,_=setup
+    monkeypatch.setattr(app,'call_n8n',lambda _:response())
+    r=generate(c,p)
+    assert r.status_code==200,r.text[:300]
+    rid=r.json()['result_id']
+    app.RESULTS[rid]['updated']-=app.RESULT_TTL+1
+    assert c.get('/applications/result/'+rid+'/pages/1.png').status_code==409
+    assert c.post('/applications/revise',json={'result_id':rid,'revision':0,'replacements':{'p1-b009':'Mitarbeit'}}).status_code==409
+    assert rid not in app.RESULTS
