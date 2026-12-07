@@ -477,7 +477,7 @@ def revise_result(req):
     edits=[]
     for bid,r in rules.items():
         b=idx[bid][1];text=current[bid]
-        if text==b['text']: continue
+        if text==b['text'] and bid not in baseline: continue
         area=r.area or b['area']
         edit=dict(block_id=bid,text=text,area=area,min_font_scale=1.0 if bid in draft['ai'] else r.min_font_scale,allow_font_fallback=r.allow_font_fallback)
         if bid in draft['ai']:
@@ -499,6 +499,8 @@ def revise_result(req):
             fail('revision_layout','Text muss in das bestehende Layout passen. Bitte Textlänge anpassen.',block_id=bid,target_lines=old_lines,actual_lines=new_lines)
     if len(output)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
     result={**draft['result'],'layout':report,'replacements':[{**x,'text':current[x['block_id']]} for x in draft['result']['replacements']]}
+    companies=[current[bid] for bid,r in rules.items() if r.mode=='field' and r.field=='company_name']
+    if len(companies)==1: result['company']=companies[0]
     updated={**draft,'pdf':output,'result':result,'revision':draft['revision']+1,'updated':time.monotonic()}
     RESULTS[req.result_id]=updated
     event('result_revised',blocks=len(req.replacements),revision=updated['revision'])
