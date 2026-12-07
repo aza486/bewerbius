@@ -14,3 +14,20 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 .requirements{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px 16px;margin-bottom:16px}.requirements p{margin-top:4px}.requirement-grid{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}.requirement-grid span{font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:5px}.requirement-grid .complete{color:var(--success);border-color:#426856}.requirement-grid .missing{color:#ffd0a2;border-color:#805b42}#applicationRequirements{margin:0}.application-form .requirements{padding:10px}
 
 .release-brand{display:flex;align-items:center;gap:14px}.developer-logo{display:block;width:32px;height:25px;object-fit:contain;flex:none}
+
+/* Direct assignment in the PDF editor. Same colors as the existing block modes. */
+.quick-assignment{padding:12px 15px;border-bottom:1px solid var(--line);display:grid;gap:8px}
+.quick-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.quick-cancel{font-size:11px;padding:4px 8px}
+.quick-caption{display:block;color:var(--muted);font-size:11px;font-weight:600;margin-bottom:4px}
+.quick-tools{display:flex;flex-wrap:wrap;gap:5px}
+.quick-tool{font-size:12px;line-height:1.4;padding:5px 8px;cursor:grab;border-color:color-mix(in srgb,var(--mode) 60%,var(--line));background:color-mix(in srgb,var(--mode) 10%,var(--panel));color:var(--ink);gap:6px;white-space:normal;text-align:left}
+.quick-tool::before{content:'⠿';color:var(--mode);font-size:13px}
+.quick-tool:active{cursor:grabbing}
+.quick-tool:hover,.quick-tool[aria-pressed=true]{background:color-mix(in srgb,var(--mode) 24%,var(--panel));border-color:var(--mode)}
+.quick-tool[aria-pressed=true]{outline:2px solid var(--mode);outline-offset:1px}
+.quick-armed .region,.quick-armed .block{cursor:crosshair}
+.region.quick-drop,.block.quick-drop{outline:2px solid var(--success);outline-offset:1px;background:color-mix(in srgb,var(--success) 30%,transparent);z-index:4}
+.region.quick-forbidden,.block.quick-forbidden{outline:2px solid #ff826f;cursor:not-allowed}
+#quickHint{min-height:2.8em;overflow-wrap:anywhere}
+@media(max-width:650px){.quick-tool{min-height:36px}.quick-assignment{padding:10px}}
