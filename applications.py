@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request as URLRequest, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError, URLError
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+import pymupdf as fitz
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from editor import Configuration, validate_config, read_config, info, index, original, readiness
@@ -25,6 +26,9 @@ MAX_REPAIRS_TOTAL=20
 BUSY=threading.Lock()
 PENDING={}  # one local draft, expires after 30 minutes or process restart
 PENDING_TTL=1800
+RESULTS={}
+RESULT_TTL=3600
+MAX_REVISION_REQUEST=1024*1024
 LOG=logging.getLogger('uvicorn.error')
 TRACE=ContextVar('bewerbius_trace',default='-')
 STAGES={'Auftrag validieren','Recherche-Eingabe','Eingabe und Rechercheauftrag','02 · Recherche-Agent + Websuche','Recherche auswerten + Quellen sichern','PLZ-Nachrecherche vorbereiten','02b · PLZ-Nachrecherche (Websuche)','PLZ-Nachrecherche auswerten','Firmendaten finalisieren','Dynamischen Schreibauftrag vorbereiten','OpenAI · Anschreiben schreiben und prüfen','Generierung validieren','Gezielte Layout-Kürzung vorbereiten','OpenAI · Betroffenen Absatz kürzen','Kürzung validieren'}
@@ -384,7 +388,12 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     if len(pdf)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
     sources=research.get('sources',[])
     sources=[s for s in sources if isinstance(s,str) and s.startswith('https://') and len(s)<=2000 and not invalid_chars(s)][:4] if isinstance(sources,list) else []
-    return dict(ok=True,pdf_base64=base64.b64encode(pdf).decode('ascii'),replacements=[dict(block_id=r.block_id,label=r.label or r.field or r.block_id,mode=r.mode,text=replacements[r.block_id]) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
+    result=dict(ok=True,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
+    draft_id=uuid4().hex
+    draft=dict(id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),pdf=pdf,result=result)
+    RESULTS.clear()
+    RESULTS[draft_id]=draft
+    return result_response(draft)
 
 @router.get('/status')
 def status(): return {'configured':settings() is not None,'document_type':'cover_letter'}
@@ -429,3 +438,93 @@ async def complete_address(body:AddressCompletion):
         if result.get('ok'): PENDING.pop(body.draft_id,None)
         return JSONResponse(result,headers={'Cache-Control':'no-store'})
     finally: BUSY.release()
+
+
+def result_response(draft):
+    with fitz.open(stream=draft['pdf'],filetype='pdf') as doc:
+        pages=len(doc)
+    return dict(**draft['result'],result_id=draft['id'],revision=draft['revision'],page_count=pages,pdf_base64=base64.b64encode(draft['pdf']).decode('ascii'))
+
+def get_result(draft_id):
+    draft=RESULTS.get(draft_id)
+    if not draft or time.monotonic()-draft['updated']>RESULT_TTL:
+        if draft and RESULTS.get(draft_id) is draft:
+            RESULTS.pop(draft_id,None)
+        fail('result_expired','Ergebnis-Entwurf nicht mehr verfügbar. Bitte Bewerbung neu erstellen.',409)
+    return draft
+
+class Revision(BaseModel):
+    model_config=ConfigDict(extra='forbid',strict=True)
+    result_id:str=Field(pattern=r'^[a-f0-9]{32}$')
+    revision:int=Field(ge=0)
+    replacements:dict[str,str]=Field(min_length=1,max_length=200)
+
+def revise_result(req):
+    draft=get_result(req.result_id)
+    if req.revision!=draft['revision']:
+        fail('result_conflict','Ergebnis wurde inzwischen geändert. Bitte den aktuellen Entwurf erneut öffnen.',409)
+    current={x['block_id']:x['text'] for x in draft['result']['replacements']}
+    rules={r.block_id:r for r in draft['rules']}
+    idx=draft['idx']
+    for bid,text in req.replacements.items():
+        if bid not in rules or rules[bid].mode=='locked' or not idx[bid][1]['editable']:
+            fail('locked_block','Dieser Bereich ist nicht zur Ergebnisbearbeitung freigegeben.',block_id=bid)
+        text=text.replace('\r\n','\n').replace('\r','\n')
+        if len(text)>20000 or invalid_chars(text,True) or (not text.strip() and rules[bid].mode!='manual'):
+            fail('invalid_text','Bitte gültigen Text eingeben (max. 20.000 Zeichen).',block_id=bid)
+        current[bid]=text
+    baseline={x['block_id']:x for x in draft['result']['layout']}
+    edits=[]
+    for bid,r in rules.items():
+        b=idx[bid][1];text=current[bid]
+        if text==b['text']: continue
+        area=r.area or b['area']
+        edit=dict(block_id=bid,text=text,area=area,min_font_scale=1.0 if bid in draft['ai'] else r.min_font_scale,allow_font_fallback=r.allow_font_fallback)
+        if bid in draft['ai']:
+            wrap=r.area or b['original_area']
+            edit.update(target_lines=b['line_count'],wrap_width=wrap[2]-wrap[0])
+        edits.append(edit)
+    try: output,report=render(draft['original'],edits)
+    except PDFError as exc: raise HTTPException(422,exc.problem)
+    new_layout={x['block_id']:x for x in report}
+    for bid in rules:
+        b=idx[bid][1]
+        old=baseline.get(bid)
+        new=new_layout.get(bid)
+        old_lines=old['lines'] if old else b['line_count']
+        new_lines=new['lines'] if new else b['line_count']
+        old_size=old['font_size'] if old else round(b['font_size'],3)
+        new_size=new['font_size'] if new else round(b['font_size'],3)
+        if old_lines!=new_lines or abs(old_size-new_size)>.001 or bool(old and old['font_fallback'])!=bool(new and new['font_fallback']) or (old and new and old['font']!=new['font']):
+            fail('revision_layout','Text muss in das bestehende Layout passen. Bitte Textlänge anpassen.',block_id=bid,target_lines=old_lines,actual_lines=new_lines)
+    if len(output)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
+    result={**draft['result'],'layout':report,'replacements':[{**x,'text':current[x['block_id']]} for x in draft['result']['replacements']]}
+    updated={**draft,'pdf':output,'result':result,'revision':draft['revision']+1,'updated':time.monotonic()}
+    RESULTS[req.result_id]=updated
+    event('result_revised',blocks=len(req.replacements),revision=updated['revision'])
+    return result_response(updated)
+
+@router.post('/revise')
+async def revise(request:Request):
+    if request.headers.get('content-type','').split(';')[0].strip().lower()!='application/json':
+        fail('content_type','Bitte application/json verwenden.',415)
+    raw=bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw)>MAX_REVISION_REQUEST: fail('request_too_large','Maximal 1 MiB pro Textkorrektur.',413)
+    try: body=Revision.model_validate_json(bytes(raw))
+    except (ValidationError,ValueError): fail('invalid_request','Ungültige Textkorrektur.')
+    if not BUSY.acquire(blocking=False): fail('busy','Eine Bewerbung wird bereits verarbeitet.',409)
+    try: result=await run_in_threadpool(revise_result,body)
+    finally: BUSY.release()
+    return JSONResponse(result,headers={'Cache-Control':'no-store'})
+
+@router.get('/result/{draft_id}/pages/{page_number}.png')
+def result_page(draft_id:str,page_number:int):
+    draft=get_result(draft_id)
+    with fitz.open(stream=draft['pdf'],filetype='pdf') as doc:
+        if not 1<=page_number<=len(doc): fail('invalid_page','Seite nicht gefunden.',404)
+        p=doc[page_number-1]
+        scale=min(2.0,1800/max(p.rect.width,p.rect.height))
+        image=p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False,annots=False)
+        return Response(image.tobytes('png'),media_type='image/png',headers={'Cache-Control':'no-store'})
