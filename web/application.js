@@ -2,6 +2,7 @@
 (() => {
   const el=id=>document.getElementById(id);
   let busy=false, result=null, sequence=0, ready=false, prerequisites=false, savedProfile=null;
+  let reviewBusy=false, reviewPage=1, reviewText=new Map(), reviewInputs=new Map(), reviewImageURL=null, reviewImageSeq=0;
   const status=(s='',kind='')=>{el('applicationStatus').textContent=s;el('applicationStatus').className=kind};
   const select=el('applicationTemplate');
   const feedback=(msg='',kind='')=>{el('applicationFeedback').textContent=msg;el('applicationFeedback').className=kind};
@@ -41,17 +42,87 @@
       await describe();
     }catch(e){showError(e);el('applicationSubmit').disabled=true;}}
   el('navGenerate').onclick=open;select.onchange=describe;
-  function clear(){result=null;el('applicationDownload').disabled=true;el('applicationResult').replaceChildren(make('p','Noch kein Anschreiben erstellt.','muted'));}
-  function addressPending(r){const root=el('applicationResult');root.replaceChildren(make('h2','Anschrift ergänzen'),make('p',r.company),make('p',r.message,'warning'));const input=make('textarea');input.rows=2;input.maxLength=401;input.placeholder='Musterstraße 1\n01234 Musterstadt';input.value=el('applicationAddress').value;const btn=make('button','Anschrift übernehmen und PDF erstellen','primary');btn.type='button';root.append(input,btn);status('Anschrift fehlt. Bitte im Ergebnis ergänzen.','warning');feedback('Anschrift fehlt. Die KI-Texte wurden bereits erstellt.','warning');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;el('applicationSubmit').disabled=true;try{const out=await(await api('/applications/complete-address',json('POST',{draft_id:r.draft_id,company_address:input.value.trim()}))).json();show(out);status('Anschreiben erstellt.','success');feedback('Anschreiben erstellt.','success');}catch(e){showError(e);}finally{busy=false;btn.disabled=false;el('applicationSubmit').disabled=!ready;}};}
+  function clear(){result=null;el('applicationReview').disabled=true;el('applicationDownload').disabled=true;el('applicationResult').replaceChildren(make('p','Noch kein Anschreiben erstellt.','muted'));}
+  function addressPending(r){const root=el('applicationResult');root.replaceChildren(make('h2','Anschrift ergänzen'),make('p',r.company),make('p',r.message,'warning'));const input=make('textarea');input.rows=2;input.maxLength=401;input.placeholder='Musterstraße 1\n01234 Musterstadt';input.value=el('applicationAddress').value;const btn=make('button','Anschrift übernehmen und PDF erstellen','primary');btn.type='button';root.append(input,btn);status('Anschrift fehlt. Bitte im Ergebnis ergänzen.','warning');feedback('Anschrift fehlt. Die KI-Texte wurden bereits erstellt.','warning');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;el('applicationSubmit').disabled=true;try{const out=await(await api('/applications/complete-address',json('POST',{draft_id:r.draft_id,company_address:input.value.trim()}))).json();show(out);openReview();status('Anschreiben erstellt.','success');feedback('Anschreiben erstellt.','success');}catch(e){showError(e);}finally{busy=false;btn.disabled=false;el('applicationSubmit').disabled=!ready;}};}
   function show(r){if(r.address_required){addressPending(r);return;}const root=el('applicationResult');root.replaceChildren();root.append(make('h2',r.company||'Anschreiben'),make('p',`Layoutprüfung bestanden · ${r.repair_attempts} automatische Absatzkorrektur(en)`,'muted small'));
     for(const w of r.warnings)root.append(make('p',w,'warning'));
     if(r.sources.length){root.append(make('h2','Recherchierte Quellen'));for(const s of r.sources){const a=make('a',s);a.href=s;a.target='_blank';a.rel='noopener noreferrer';const p=make('p');p.append(a);root.append(p);}}
     root.append(make('h2','Bearbeitete Textbereiche'));
     for(const item of r.replacements){const box=make('div',undefined,'profile-record');box.append(make('strong',`${item.label} · ${modes[item.mode]}`),make('p',item.text,'application-text'));root.append(box);}
-    result=r;el('applicationDownload').disabled=false;}
+    result=r;el('applicationDownload').disabled=false;el('applicationReview').disabled=!r.result_id;}
   el('applicationForm').onsubmit=async e=>{e.preventDefault();if(busy)return;if(pending()){showError(Error(pending()));return;}if(!ready){showError(Error('Bitte zuerst die Voraussetzungen prüfen und speichern.'));return;}busy=true;feedback('Auftrag wird verarbeitet …');clear();const btn=el('applicationSubmit');btn.disabled=true;btn.textContent='Erstelle Anschreiben …';status('n8n recherchiert und schreibt. Die PDF wird anschließend lokal geprüft. Bitte dieses Browserfenster geöffnet lassen.');
     const v=id=>el(id).value.trim();const payload={template_id:select.value,job:v('applicationJob'),url:v('applicationUrl'),company:v('applicationCompany'),contact:v('applicationContact'),job_title:v('applicationTitle'),salutation:v('applicationGreeting'),company_address:v('applicationAddress'),notes:v('applicationNotes'),consent:el('applicationConsent').checked};
-    try{const r=await(await api('/applications/generate',json('POST',payload))).json();show(r);if(!r.address_required){status('Anschreiben erstellt. Bitte Inhalte kontrollieren und PDF herunterladen.','success');feedback('Anschreiben erstellt.','success');}}
+    try{const r=await(await api('/applications/generate',json('POST',payload))).json();show(r);if(!r.address_required){openReview();status('Anschreiben erstellt. Bitte Inhalte kontrollieren und PDF herunterladen.','success');feedback('Anschreiben erstellt.','success');}}
     catch(e){showError(e);}finally{busy=false;btn.disabled=!ready;btn.textContent='Anschreiben erstellen';}};
-  el('applicationDownload').onclick=()=>{if(!result)return;const raw=atob(result.pdf_base64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);download(new Blob([bytes],{type:'application/pdf'}),'Bewerbius-Anschreiben.pdf');};
+  function downloadResult(){if(!result||reviewBusy)return;const raw=atob(result.pdf_base64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);download(new Blob([bytes],{type:'application/pdf'}),'Bewerbius-Anschreiben.pdf');}
+  el('applicationDownload').onclick=downloadResult;
+  const dialog=el('reviewDialog');
+  const reviewDirty=()=>reviewText.size>0;
+  function reviewStatus(message='',kind=''){el('reviewStatus').textContent=message;el('reviewStatus').className=kind}
+  function reviewControls(){
+    el('reviewApply').disabled=reviewBusy||!reviewDirty();
+    el('reviewDownload').disabled=reviewBusy||reviewDirty();
+    el('reviewClose').disabled=reviewBusy;
+    el('reviewPrev').disabled=reviewBusy||reviewPage<=1;
+    el('reviewNext').disabled=reviewBusy||reviewPage>=result.page_count;
+    for(const input of reviewInputs.values())input.disabled=reviewBusy;
+    el('reviewPage').textContent=reviewPage+' / '+result.page_count;
+  }
+  async function reviewPreview(){
+    const seq=++reviewImageSeq;
+    if(reviewImageURL){URL.revokeObjectURL(reviewImageURL);reviewImageURL=null;}
+    el('reviewImage').removeAttribute('src');el('reviewImage').hidden=true;
+    try{
+      const response=await api('/applications/result/'+result.result_id+'/pages/'+reviewPage+'.png?revision='+result.revision);
+      const blob=await response.blob();
+      if(seq!==reviewImageSeq||!dialog.open)return;
+      reviewImageURL=URL.createObjectURL(blob);el('reviewImage').src=reviewImageURL;el('reviewImage').hidden=false;
+    }catch(e){if(seq===reviewImageSeq&&dialog.open)reviewStatus(e.message,'error')}
+  }
+  function reviewFields(){
+    const list=el('reviewFields');list.replaceChildren();reviewInputs=new Map();
+    for(const item of result.replacements){
+      const section=make('div',undefined,'review-field');
+      const id='review-'+item.block_id;
+      const label=make('label',item.label+' · '+modes[item.mode]);label.htmlFor=id;
+      const meta=make('p','Seite '+item.page+' · '+item.block_id+' · '+item.target_lines+' Zeilen','muted small');
+      const input=make('textarea');input.id=id;input.rows=Math.max(2,Math.min(8,item.target_lines+1));input.maxLength=20000;
+      input.value=reviewText.has(item.block_id)?reviewText.get(item.block_id):item.text;
+      input.addEventListener('focus',()=>{if(reviewPage!==item.page&&!reviewBusy){reviewPage=item.page;reviewControls();reviewPreview()}});
+      input.addEventListener('input',()=>{
+        if(input.value===item.text)reviewText.delete(item.block_id);else reviewText.set(item.block_id,input.value);
+        section.classList.toggle('changed',reviewText.has(item.block_id));
+        reviewStatus(reviewDirty()?'Ungespeicherte Textänderungen. Die Vorschau zeigt den letzten geprüften Stand.':'');
+        reviewControls();
+      });
+      reviewInputs.set(item.block_id,input);section.append(label,meta,input);list.append(section);
+    }
+  }
+  function openReview(){
+    if(!result?.result_id||dialog.open)return;
+    reviewText.clear();reviewPage=1;reviewStatus();reviewFields();reviewControls();dialog.showModal();reviewPreview();
+  }
+  function closeReview(){
+    if(reviewBusy)return;
+    if(reviewDirty()&&!confirm('Ungespeicherte Textänderungen verwerfen?'))return;
+    dialog.close();
+  }
+  dialog.addEventListener('cancel',e=>{e.preventDefault();closeReview()});
+  dialog.addEventListener('close',()=>{reviewImageSeq++;if(reviewImageURL)URL.revokeObjectURL(reviewImageURL);reviewImageURL=null;el('reviewImage').removeAttribute('src');reviewText.clear();reviewInputs.clear();el('reviewFields').replaceChildren()});
+  el('applicationReview').onclick=openReview;
+  el('reviewClose').onclick=closeReview;
+  el('reviewPrev').onclick=()=>{if(reviewPage>1){reviewPage--;reviewControls();reviewPreview()}};
+  el('reviewNext').onclick=()=>{if(reviewPage<result.page_count){reviewPage++;reviewControls();reviewPreview()}};
+  el('reviewDownload').onclick=()=>{if(!reviewDirty())downloadResult()};
+  el('reviewApply').onclick=async()=>{
+    if(reviewBusy||!reviewDirty())return;
+    reviewBusy=true;reviewControls();reviewStatus('Textänderungen werden lokal geprüft …');
+    try{
+      const out=await(await api('/applications/revise',json('POST',{result_id:result.result_id,revision:result.revision,replacements:Object.fromEntries(reviewText)}))).json();
+      show(out);reviewText.clear();reviewFields();reviewStatus('Änderungen übernommen. PDF und Vorschau sind aktuell.','success');await reviewPreview();
+    }catch(e){reviewStatus(e.message,'error')}
+    finally{reviewBusy=false;reviewControls()}
+  };
+  window.addEventListener('beforeunload',e=>{if(reviewDirty()){e.preventDefault();e.returnValue=''}});
+
 })();
