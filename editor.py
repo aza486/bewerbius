@@ -4,18 +4,19 @@ from pathlib import Path
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 import pymupdf as pdf
-from pdf_engine import analyze, render, open_pdf, PDFError
+from pdf_engine import analyze, render, open_pdf, PDFError, areas_conflict
 
 router=APIRouter(prefix='/editor')
-FIELDS=('company_name','company_address','company_street','company_postal_city','job_title','salutation','date','applicant_name','applicant_email','applicant_phone','applicant_address')
+FIELDS=('company_name','company_address','company_recipient','company_street','company_postal_city','job_title','salutation','date','applicant_name','applicant_email','applicant_phone','applicant_address')
 # Legacy split mappings remain usable; new templates use one address block.
 REQUIRED_FIELDS=('company_name','company_address','job_title','salutation','date')
 
 def readiness(c):
     required=REQUIRED_FIELDS if c.document_type=='cover_letter' else ()
     assigned={r.field for r in c.rules if r.mode=='field'}
+    if 'company_recipient' in assigned: assigned.update(('company_name','company_address'))
     if {'company_street','company_postal_city'} <= assigned: assigned.add('company_address')
     missing=[f for f in required if f not in assigned]
     return dict(ready=not missing,required_fields=list(required),assigned_fields=sorted(assigned),missing_fields=missing)
@@ -36,6 +37,10 @@ class Configuration(BaseModel):
     name:str=Field(min_length=1,max_length=120)
     document_type:Literal['cover_letter','resume','other']='cover_letter'
     rules:list[Rule]=Field(max_length=3000)
+    splits:dict[str,list[StrictInt]]=Field(default_factory=dict,max_length=3000)
+class SplitPreview(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    splits:dict[str,list[StrictInt]]=Field(max_length=3000)
 class Trial(BaseModel):
     model_config=ConfigDict(extra='forbid')
     replacements:dict[str,str]=Field(default_factory=dict,max_length=200)
@@ -53,12 +58,13 @@ def safe_id(tid):
     return tid
 
 def config_path(tid): return data_dir()/(safe_id(tid)+'.json')
-def info(tid):
-    try: return analyze(original(tid))
+def info(tid,splits=None):
+    if splits is None: splits=Configuration.model_validate(read_config(tid)).splits
+    try: return analyze(original(tid),splits)
     except PDFError as e: raise HTTPException(422,e.problem)
 
 def index(a): return {b['id']:(p,b) for p in a['pages'] for b in p['blocks']}
-def default_config(tid): return {'name':'Vorlage '+tid[:8],'document_type':'cover_letter','rules':[]}
+def default_config(tid): return {'name':'Vorlage '+tid[:8],'document_type':'cover_letter','rules':[],'splits':{}}
 def read_config(tid):
     path=config_path(tid)
     return json.loads(path.read_text(encoding='utf-8')) if path.exists() else default_config(tid)
@@ -77,10 +83,10 @@ def validate_config(c,a):
         area=pdf.Rect(r.area or b['area']); old=pdf.Rect(b['bbox'])
         if not all(math.isfinite(x) for x in area) or area.is_empty or not pdf.Rect(0,0,p['width'],p['height']).contains(area) or not (area+(-.001,-.001,.001,.001)).contains(old): err('invalid_area','Fläche muss Originaltext enthalten und auf der Seite liegen.',bid)
         for ob in p['blocks']:
-            if ob['id']!=bid and (area & pdf.Rect(ob['bbox'])).get_area()>max(.02,b['font_size']*.01): err('area_collision','Fläche überschneidet anderen Text.',bid)
-        for pg,other in areas:
-            if pg==p['page'] and (area & other).get_area()>.02: err('area_collision','Bearbeitungsflächen überschneiden sich.',bid)
-        areas.append((p['page'],area))
+            if ob['id']!=bid and areas_conflict(area,b,ob['bbox'],ob,max(.02,b['font_size']*.01)): err('area_collision','Fläche überschneidet anderen Text.',bid)
+        for pg,other,ob in areas:
+            if pg==p['page'] and areas_conflict(area,b,other,ob): err('area_collision','Bearbeitungsflächen überschneiden sich.',bid)
+        areas.append((p['page'],area,b))
     return c
 
 def atomic(path,value):
@@ -105,12 +111,16 @@ def requirements(): return {'cover_letter':list(REQUIRED_FIELDS)}
 
 @router.get('/templates/{tid}/readiness')
 def template_readiness(tid:str):
-    c=validate_config(Configuration.model_validate(read_config(tid)),info(tid))
-    return readiness(c)
+    c=Configuration.model_validate(read_config(tid))
+    return readiness(validate_config(c,info(tid,c.splits)))
 
 @router.put('/templates/{tid}/config')
 def set_config(tid:str,c:Configuration):
-    validate_config(c,info(tid)); value=c.model_dump(mode='json'); atomic(config_path(tid),value); return value
+    validate_config(c,info(tid,c.splits)); value=c.model_dump(mode='json'); atomic(config_path(tid),value); return value
+
+@router.post('/templates/{tid}/split-preview')
+def split_preview(tid:str,body:SplitPreview):
+    return info(tid,body.splits)
 @router.get('/templates/{tid}/pages/{page_number}.png')
 def preview(tid:str,page_number:int):
     try:
@@ -120,8 +130,8 @@ def preview(tid:str,page_number:int):
             return Response(pix.tobytes('png'),media_type='image/png',headers={'Cache-Control':'no-store'})
     except PDFError as e: raise HTTPException(422,e.problem)
 
-def trial_edits(tid,trial):
-    a=info(tid); c=validate_config(Configuration.model_validate(read_config(tid)),a); rules={r.block_id:r for r in c.rules}; idx=index(a)
+def trial_edits(tid,trial,c=None):
+    c=c or Configuration.model_validate(read_config(tid)); a=info(tid,c.splits); c=validate_config(c,a); rules={r.block_id:r for r in c.rules}; idx=index(a)
     for bid,text in trial.replacements.items():
         if bid not in rules or rules[bid].mode=='locked' or not idx[bid][1]['editable']: err('locked_block','Nicht zur Bearbeitung freigegeben.',bid)
         if len(text)>20000: err('invalid_text','Text zu lang.',bid)
@@ -137,10 +147,13 @@ def trial_edits(tid,trial):
 @router.post('/templates/{tid}/preflight')
 def editor_preflight(tid:str,trial:Trial):
     try:
-        _,report=render(original(tid),trial_edits(tid,trial)); return {'ok':True,'blocks':report}
+        c=Configuration.model_validate(read_config(tid))
+        _,report=render(original(tid),trial_edits(tid,trial,c),c.splits); return {'ok':True,'blocks':report}
     except PDFError as e: return {'ok':False,'problem':e.problem}
 @router.post('/templates/{tid}/render')
 def editor_render(tid:str,trial:Trial):
-    try: data,_=render(original(tid),trial_edits(tid,trial))
+    try:
+        c=Configuration.model_validate(read_config(tid))
+        data,_=render(original(tid),trial_edits(tid,trial,c),c.splits)
     except PDFError as e: raise HTTPException(422,e.problem)
     return Response(data,media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="application.pdf"','Cache-Control':'no-store'})
