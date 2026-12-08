@@ -59,3 +59,6 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 .review-filename p,.download-name-box p{margin-top:4px;overflow-wrap:anywhere}
 .filename-error{color:#ffd4b5!important}
 .filename-input input[aria-invalid=true]{border-color:#ff826f}
+
+.split-controls{border:1px solid var(--line);border-radius:7px;padding:10px;margin:12px 0;background:#141418}
+.split-controls h3{font-size:13px;margin:0 0 4px}.split-controls .actions{margin:8px 0}.split-controls button{white-space:normal;text-align:left;font-size:12px}
