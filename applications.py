@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from editor import Configuration, validate_config, read_config, info, index, original, readiness
 from profiles import current
-from pdf_engine import render, measure_candidates, PDFError
+from pdf_engine import render, measure_candidates, PDFError, analyze
 
 router=APIRouter(prefix='/applications', tags=['applications'])
 MAX_REQUEST=64*1024
@@ -206,11 +206,11 @@ def repair_targets(count,suggested,code):
     return [max(v,count+1) for v in values]
 
 
-def select_repair(data,edit,old,variants,suggested):
+def select_repair(data,edit,old,variants,suggested,splits=None):
     # Deduplicate after local style/case normalization. The final full render
     # still validates all collisions, glyphs and protected text.
     variants=list(dict.fromkeys(variants))
-    measurements=measure_candidates(data,edit,variants)
+    measurements=measure_candidates(data,edit,variants,splits)
     for text,measure in zip(variants,measurements):
         if measure['ok']: return text,measurements
     usable=[(t,m) for t,m in zip(variants,measurements) if m.get('code') in ('overflow','underflow')]
@@ -238,6 +238,7 @@ def field_values(req,profile,research,title):
     if street and city: values.update(company_street=street,company_postal_city=city)
     elif not values['company_street'] or not values['company_postal_city'] or not any(isinstance(x,str) and x.startswith('https://') and not invalid_chars(x) for x in (research.get('sources') if isinstance(research.get('sources'),list) else [])): values.update(company_street='',company_postal_city='')
     values['company_address']='\n'.join(filter(None,[values['company_street'],values['company_postal_city']]))
+    values['company_recipient']='\n'.join((values['company_name'],values['company_address'])) if values['company_address'] else ''
     if req.salutation: values['salutation']=req.salutation.strip()
     elif req.contact:
         raw=req.contact.rstrip(',').strip()
@@ -249,7 +250,7 @@ def field_values(req,profile,research,title):
     values.update(job_title=subject(req.job_title.strip() or title,de),date=format_date(de),applicant_name=' '.join(filter(None,[p.get('first_name'),p.get('last_name')])),applicant_email=p.get('email',''),applicant_phone=p.get('phone',''),applicant_address=p.get('address',''))
     return values
 
-FIELD_LABELS={'company_name':'Unternehmen','company_address':'Anschrift','company_street':'Straße / Hausnummer','company_postal_city':'PLZ / Ort','job_title':'Stellenbezeichnung','salutation':'Anrede','date':'Datum','applicant_name':'Name','applicant_email':'E-Mail','applicant_phone':'Telefon','applicant_address':'Adresse'}
+FIELD_LABELS={'company_recipient':'Unternehmen + Anschrift','company_name':'Unternehmen','company_address':'Anschrift','company_street':'Straße / Hausnummer','company_postal_city':'PLZ / Ort','job_title':'Stellenbezeichnung','salutation':'Anrede','date':'Datum','applicant_name':'Name','applicant_email':'E-Mail','applicant_phone':'Telefon','applicant_address':'Adresse'}
 
 def profile_missing_fields(cfg,profile):
     p=profile.get('personal_information',{})
@@ -267,8 +268,10 @@ def generate_application(req):
         if not valid: fail('invalid_url','Bitte eine gültige öffentliche HTTP(S)-Stellen-URL eingeben.')
     manual_address(req)
     # Snapshot all relevant input once; never trust model with renderer permissions.
-    data=original(req.template_id); a=info(req.template_id)
-    cfg=validate_config(Configuration.model_validate(read_config(req.template_id)),a)
+    data=original(req.template_id); cfg=Configuration.model_validate(read_config(req.template_id))
+    try: a=analyze(data,cfg.splits)
+    except PDFError as exc: raise HTTPException(422,exc.problem)
+    cfg=validate_config(cfg,a)
     if cfg.document_type!='cover_letter': fail('document_type','Phase 4 unterstützt Anschreiben. Lebensläufe folgen in Phase 5.')
     idx=index(a); active=[r for r in cfg.rules if r.mode!='locked']
     if not active or not any(r.mode in ('field','adapt','generate') for r in active): fail('no_dynamic_blocks','Bitte mindestens ein dynamisches Feld oder einen KI-Bereich konfigurieren und speichern.')
@@ -321,6 +324,8 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
         if sum(r.mode=='field' and r.field==field for r in active)>1:
             warnings.append(f'Dynamisches Feld mehrfach zugeordnet: {FIELD_LABELS[field]}. Bitte Zuordnung kontrollieren.')
     assigned={r.field for r in active if r.mode=='field'}
+    if 'company_recipient' in assigned and assigned.intersection({'company_name','company_address','company_street','company_postal_city'}):
+        warnings.append('Unternehmen + Anschrift und einzelne Empfängerfelder sind gleichzeitig zugeordnet. Bitte doppelte Zuordnungen prüfen.')
     if 'company_address' in assigned and assigned.intersection({'company_street','company_postal_city'}):
         warnings.append('Anschrift und alte getrennte Adressfelder sind gleichzeitig zugeordnet. Bitte doppelte Zuordnungen prüfen.')
     if req.company and research_value(research,'company_name').casefold()!=req.company.casefold(): warnings.append('Recherchierter Firmenname weicht ab; bitte die Angaben prüfen.')
@@ -342,7 +347,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     while True:
         event('layout_start',attempt=attempts+1)
         try:
-            pdf,report=render(data,edits()); break
+            pdf,report=render(data,edits(),cfg.splits); break
         except PDFError as exc:
             problem=exc.problem; bid=problem.get('block_id')
             event('layout_failed',code=problem.get('code'),block=bid,actual_lines=problem.get('actual_lines','-'),target_lines=problem.get('target_lines','-'))
@@ -371,7 +376,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             # Older workflow replies with one candidate remain valid.
             if len(variants)>1:
                 unique=list(dict.fromkeys(variants))
-                revised,measured=select_repair(data,block_edit(ai[bid]),old,unique,suggested)
+                revised,measured=select_repair(data,block_edit(ai[bid]),old,unique,suggested,cfg.splits)
                 for candidate,m in zip(unique,measured):
                     event('repair_candidate',block=bid,lines=m.get('actual_lines'),fits=m['ok'],characters=text_length(candidate))
                     history[bid].append(dict(actual_lines=m.get('actual_lines'),characters=text_length(candidate),code=m.get('code','fit')))
@@ -390,7 +395,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     sources=[s for s in sources if isinstance(s,str) and s.startswith('https://') and len(s)<=2000 and not invalid_chars(s)][:4] if isinstance(sources,list) else []
     result=dict(ok=True,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
     draft_id=uuid4().hex
-    draft=dict(id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),pdf=pdf,result=result)
+    draft=dict(id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
     RESULTS.clear()
     RESULTS[draft_id]=draft
     return result_response(draft)
@@ -484,7 +489,7 @@ def revise_result(req):
             wrap=r.area or b['original_area']
             edit.update(target_lines=b['line_count'],wrap_width=wrap[2]-wrap[0])
         edits.append(edit)
-    try: output,report=render(draft['original'],edits)
+    try: output,report=render(draft['original'],edits,draft.get('splits'))
     except PDFError as exc: raise HTTPException(422,exc.problem)
     new_layout={x['block_id']:x for x in report}
     for bid in rules:
@@ -501,6 +506,9 @@ def revise_result(req):
     result={**draft['result'],'layout':report,'replacements':[{**x,'text':current[x['block_id']]} for x in draft['result']['replacements']]}
     companies=[current[bid] for bid,r in rules.items() if r.mode=='field' and r.field=='company_name']
     if len(companies)==1: result['company']=companies[0]
+    elif not companies:
+        recipients=[current[bid].split('\n',1)[0] for bid,r in rules.items() if r.mode=='field' and r.field=='company_recipient']
+        if len(recipients)==1: result['company']=recipients[0]
     updated={**draft,'pdf':output,'result':result,'revision':draft['revision']+1,'updated':time.monotonic()}
     RESULTS[req.result_id]=updated
     event('result_revised',blocks=len(req.replacements),revision=updated['revision'])
