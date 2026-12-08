@@ -424,3 +424,41 @@ def test_recipient_combined_or_split_roundtrip(tmp_path,monkeypatch,split):
         restored=c.put(endpoint+'/config',json={'name':'Zurückgesetzt','rules':[],'splits':{}})
         assert restored.status_code==200
         assert c.get('/templates/'+tid).json()==a
+
+
+@pytest.mark.parametrize('greeting,company,expected', [
+    ('Sehr geehrte Frau Beispiel,','Musterfirma GmbH','Sehr geehrte Frau Beispiel,'),
+    ('Hallo Max,','Musterfirma GmbH','Hallo Max,'),
+    ('Sehr geehrte Damen und Herren,','Musterfirma GmbH','Hallo Musterfirma GmbH-Team,'),
+    ('','', 'Guten Tag,'),
+])
+def test_application_email_greeting(greeting,company,expected):
+    mail=app.application_email('Bewerbung als Entwickler',greeting,company,'Alex Beispiel')
+    assert mail['subject']=='Bewerbung als Entwickler'
+    assert mail['body'].startswith(expected+'\n\n')
+    assert 'hiermit bewerbe ich mich als Entwickler.' in mail['body']
+    assert 'Mein Anschreiben finden Sie im Anhang.' in mail['body']
+    assert mail['body'].endswith('Mit freundlichen Grüßen\nAlex Beispiel')
+
+def test_application_email_english():
+    mail=app.application_email('Developer','Dear Ms Example,','Example Ltd','Alex Example','en')
+    assert mail['subject']=='Application for Developer'
+    assert mail['body'].startswith('Dear Ms Example,\n\n')
+    assert 'cover letter attached' in mail['body']
+    assert mail['body'].endswith('Kind regards\nAlex Example')
+
+def test_result_email_follows_manual_title_revision(setup,monkeypatch):
+    c,p,cfg=setup
+    calls=[]
+    monkeypatch.setattr(app,'call_n8n',lambda payload:(calls.append(payload) or response()))
+    res=generate(c,p)
+    assert res.status_code==200,res.text[:300]
+    out=res.json()
+    assert out['email']['subject']=='Bewerbung als Büroassistenz'
+    assert out['email']['body'].endswith('Alex Beispiel')
+    bid=next(r['block_id'] for r in cfg['rules'] if r.get('field')=='job_title')
+    revised=c.post('/applications/revise',json={'result_id':out['result_id'],'revision':0,'replacements':{bid:'Bewerbung als Assistenz'}})
+    assert revised.status_code==200,revised.text[:300]
+    assert revised.json()['email']['subject']=='Bewerbung als Assistenz'
+    assert 'als Assistenz.' in revised.json()['email']['body']
+    assert len(calls)==1
