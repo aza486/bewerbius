@@ -100,7 +100,7 @@ def adaptive_areas(page, blocks):
         allocated.append(a)
 
 
-def discover(doc):
+def discover(doc,splits=None):
     pages=[]; groups=[]; line_total=0; warnings=[]
     for p in doc:
         if p.rotation or next(p.widgets(),None) is not None or any(a.type[0]==pdf.PDF_ANNOT_REDACT for a in (p.annots() or [])):
@@ -155,8 +155,59 @@ def discover(doc):
             pg.append(item); groups.append((item,g))
         adaptive_areas(p,pg)
         pages.append(dict(page=p.number+1,width=p.rect.width,height=p.rect.height,blocks=pg))
+    if splits:
+        pages,groups=apply_splits(pages,groups,splits)
     if any(not item['editable'] for item,_ in groups): warnings.append('Gemischte, gedrehte oder außerhalb der Seite liegende Textbereiche bleiben gesperrt.')
     return dict(schema_version='1.0',template_id='',pages=pages,warnings=warnings,block_count=len(groups)),groups
+
+def split_id(parent,start):
+    # The base discovery can never exceed MAX_LINES. Reserve a disjoint
+    # numeric range; n8n's existing pN-bN contract stays valid.
+    page,number=parent.split('-b')
+    return f'{page}-b{MAX_LINES+1+int(number)*(MAX_LINES+1)+start}'
+
+def apply_splits(pages,groups,splits):
+    roots={b['id']:(b,ls) for b,ls in groups}
+    for parent,cuts in splits.items():
+        if parent not in roots:
+            raise PDFError('invalid_split','Unbekannter Originalblock.',parent)
+        b,ls=roots[parent]
+        if not b['editable'] or not isinstance(cuts,list) or not cuts or any(type(c) is not int or not 0<c<len(ls) for c in cuts) or cuts!=sorted(set(cuts)):
+            raise PDFError('invalid_split','Nur bearbeitbare mehrzeilige Blöcke können an Zeilengrenzen getrennt werden.',parent)
+    output=[]
+    for b,ls in groups:
+        parent=b['id']
+        if parent not in splits:
+            output.append((b,ls));continue
+        bounds=[0,*splits[parent],len(ls)]
+        for start,end in zip(bounds,bounds[1:]):
+            part=ls[start:end]
+            box=rect([l['bbox'] for l in part])
+            area=pdf.Rect(box.x0,box.y0,max(box.x1,b['area'][2]),b['area'][3] if end==len(ls) else box.y1)
+            orig=pdf.Rect(box.x0,box.y0,max(box.x1,b['original_area'][2]),box.y1)
+            text='\n'.join(l['text'] for l in part)
+            child=dict(b,id=split_id(parent,start),text=text,bbox=rounded(box),area=rounded(area),
+                       original_area=rounded(orig),line_count=len(part),original_estimated_characters=len(text),
+                       estimated_characters=min(20000,max(len(text),round(len(text)*area.get_area()/max(1,orig.get_area())))),
+                       split_parent=parent,split_start=start,split_end=end,split_total=len(ls))
+            output.append((child,part))
+    for page in pages:
+        page['blocks']=[b for b,_ in output if b['page']==page['page']]
+    return pages,output
+
+def areas_conflict(a,ab,b,bb,tolerance=.02):
+    """Adjacent source lines can have overlapping font bounding boxes.
+    Permit only the vertical overlap already present in sibling source boxes.
+    Render still verifies protected glyphs and caps each split's line count.
+    """
+    overlap=pdf.Rect(a)&pdf.Rect(b)
+    if overlap.get_area()<=tolerance: return False
+    if ab.get('split_parent') and ab.get('split_parent')==bb.get('split_parent'):
+        top=max(ab['bbox'][1],bb['bbox'][1])
+        bottom=min(ab['bbox'][3],bb['bbox'][3])
+        if bottom>top and overlap.y0>=top-.001 and overlap.y1<=bottom+.001:
+            return False
+    return True
 
 def crosscheck(data,doc):
     # Poppler can expose text from clipped PDF Form XObjects that MuPDF omits.
@@ -171,9 +222,9 @@ def crosscheck(data,doc):
     if difference>max(12,sum(a.values())*.025):
         raise PDFError('parser_disagreement','PDF-Parser erkennen unterschiedliche Textmengen. Mögliches überdecktes Original, Clip oder beschädigte Schriftkodierung.',difference=difference)
 
-def analyze(data):
+def analyze(data,splits=None):
     with open_pdf(data) as doc:
-        result,_=discover(doc)
+        result,_=discover(doc,splits)
         crosscheck(data,doc)
         result['template_id']=hashlib.sha256(data).hexdigest()
         return result
@@ -231,7 +282,7 @@ def prepare(doc,groups,edits):
         # Keep each replacement inside a region clear of other original text.
         for other,_ in groups:
             if other['id']==bid or other['page']!=item['page']: continue
-            if (area & pdf.Rect(other['bbox'])).get_area()>max(.02,l['size']*.01):
+            if areas_conflict(area,item,other['bbox'],other,max(.02,l['size']*.01)):
                 raise PDFError('area_collision','Fläche überschneidet anderen Text.',bid,other_block=other['id'])
         try: f,buf,fallback=choose_font(doc,p,l,text,edit.get('allow_font_fallback',False))
         except PDFError as e: e.problem['block_id']=bid; raise
@@ -247,6 +298,7 @@ def prepare(doc,groups,edits):
             asc=max(f.ascender,0)*size; desc=max(-f.descender,0)*size
             base=max(l['origin'][1],area.y0+asc)
             capacity=max(0,math.floor((area.y1-base-desc+.02)/step)+1)
+            if item.get('split_parent'): capacity=min(capacity,item['line_count'])
             rows=wrap(text,f,size,width)
             if rows is not None:
                 measured=len(rows)
@@ -258,15 +310,15 @@ def prepare(doc,groups,edits):
         plans.append(dict(item=item,lines=ls,text=text,area=area,font=f,buf=buf,fallback=fallback,fit=fit))
     for i,a in enumerate(plans):
         for b in plans[:i]:
-            if a['item']['page']==b['item']['page'] and (a['area'] & b['area']).get_area()>.02:
+            if a['item']['page']==b['item']['page'] and areas_conflict(a['area'],a['item'],b['area'],b['item']):
                 raise PDFError('area_collision','Bearbeitungsflächen überschneiden sich.',a['item']['id'],other_block=b['item']['id'])
     return plans
 
-def measure_candidates(data,edit,texts):
+def measure_candidates(data,edit,texts,splits=None):
     """Use exactly the renderer's layout rules; no redaction or output per candidate."""
     results=[]
     with open_pdf(data) as doc:
-        _,groups=discover(doc)
+        _,groups=discover(doc,splits)
         for text in texts:
             try:
                 plan=prepare(doc,groups,[{**edit,'text':text}])[0]
@@ -276,9 +328,9 @@ def measure_candidates(data,edit,texts):
                 results.append(dict(ok=False,**exc.problem))
     return results
 
-def render(data,edits):
+def render(data,edits,splits=None):
     with open_pdf(data) as doc:
-        _,groups=discover(doc); crosscheck(data,doc); plans=prepare(doc,groups,edits)
+        _,groups=discover(doc,splits); crosscheck(data,doc); plans=prepare(doc,groups,edits)
         report=[]; expected_pages={}
         for p in doc:
             pp=[a for a in plans if a['item']['page']==p.number+1]
