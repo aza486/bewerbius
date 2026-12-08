@@ -49,19 +49,64 @@
     if(r.sources.length){root.append(make('h2','Recherchierte Quellen'));for(const s of r.sources){const a=make('a',s);a.href=s;a.target='_blank';a.rel='noopener noreferrer';const p=make('p');p.append(a);root.append(p);}}
     root.append(make('h2','Bearbeitete Textbereiche'));
     for(const item of r.replacements){const box=make('div',undefined,'profile-record');box.append(make('strong',`${item.label} · ${modes[item.mode]}`),make('p',item.text,'application-text'));root.append(box);}
-    result=r;el('applicationDownload').disabled=false;el('applicationReview').disabled=!r.result_id;}
+    result=r;el('applicationDownload').disabled=!filenameValid();el('applicationReview').disabled=!r.result_id;}
   el('applicationForm').onsubmit=async e=>{e.preventDefault();if(busy)return;if(pending()){showError(Error(pending()));return;}if(!ready){showError(Error('Bitte zuerst die Voraussetzungen prüfen und speichern.'));return;}busy=true;feedback('Auftrag wird verarbeitet …');clear();const btn=el('applicationSubmit');btn.disabled=true;btn.textContent='Erstelle Anschreiben …';status('n8n recherchiert und schreibt. Die PDF wird anschließend lokal geprüft. Bitte dieses Browserfenster geöffnet lassen.');
     const v=id=>el(id).value.trim();const payload={template_id:select.value,job:v('applicationJob'),url:v('applicationUrl'),company:v('applicationCompany'),contact:v('applicationContact'),job_title:v('applicationTitle'),salutation:v('applicationGreeting'),company_address:v('applicationAddress'),notes:v('applicationNotes'),consent:el('applicationConsent').checked};
     try{const r=await(await api('/applications/generate',json('POST',payload))).json();show(r);if(!r.address_required){openReview();status('Anschreiben erstellt. Bitte Inhalte kontrollieren und PDF herunterladen.','success');feedback('Anschreiben erstellt.','success');}}
     catch(e){showError(e);}finally{busy=false;btn.disabled=!ready;btn.textContent='Anschreiben erstellen';}};
-  function downloadResult(){if(!result||reviewBusy)return;const raw=atob(result.pdf_base64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);download(new Blob([bytes],{type:'application/pdf'}),'Bewerbius-Anschreiben.pdf');}
+
+  const defaultFilename='Bewerbius-Anschreiben';
+  const filenameKey='bewerbius.download.coverLetterFilename.v1';
+  const filenameIds=['applicationFilename','reviewFilename'];
+  const hintIds=['applicationFilenameHint','reviewFilenameHint'];
+  function normalizeFilename(value){
+    const name=String(value??'').trim().replace(/(?:\.pdf)+$/i,'').trim().replace(/[. ]+$/g,'');
+    if(!name)return defaultFilename;
+    // Windows-compatible basename, with no path separators or control characters.
+    if(name.length>160||/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]/.test(name)||/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(name))return null;
+    return name;
+  }
+  let filename=defaultFilename;
+  let storageAvailable=true;
+  try{filename=normalizeFilename(localStorage.getItem(filenameKey))||defaultFilename;}catch{storageAvailable=false;}
+  function filenameHint(message,error=false){
+    for(const id of hintIds){el(id).textContent=message;el(id).classList.toggle('filename-error',error);}
+  }
+  function filenameValid(){return normalizeFilename(filename)!==null}
+  function filenameControls(){
+    el('applicationDownload').disabled=!result||!filenameValid();
+    if(dialog.open)reviewControls();
+  }
+  function setFilename(value,finalize=false){
+    filename=value;
+    const valid=normalizeFilename(value);
+    if(valid===null){
+      filenameHint('Ungültiger Dateiname. Bitte Sonderzeichen oder reservierte Gerätenamen entfernen.',true);
+    }else{
+      try{localStorage.setItem(filenameKey,valid);storageAvailable=true;}catch{storageAvailable=false;}
+      if(finalize)filename=valid;
+      filenameHint(storageAvailable?'Dateiname für zukünftige Downloads gespeichert.':'Dateiname nur für diese Sitzung verfügbar; Browserspeicher nicht verfügbar.');
+    }
+    for(const id of filenameIds){const input=el(id);if(input.value!==filename)input.value=filename;input.setAttribute('aria-invalid',String(valid===null));}
+    filenameControls();
+  }
+  function initFilename(){
+    for(const id of filenameIds){
+      const input=el(id);input.value=filename;
+      input.addEventListener('input',()=>setFilename(input.value));
+      input.addEventListener('change',()=>setFilename(input.value,true));
+    }
+    filenameHint(storageAvailable?'Wird in diesem Browser gespeichert.':'Browserspeicher nicht verfügbar; nur diese Sitzung.');
+  }
+  function downloadResult(){if(!result||reviewBusy||!filenameValid())return;setFilename(filename,true);const raw=atob(result.pdf_base64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);download(new Blob([bytes],{type:'application/pdf'}),normalizeFilename(filename)+'.pdf');}
   el('applicationDownload').onclick=downloadResult;
   const dialog=el('reviewDialog');
   const reviewDirty=()=>reviewText.size>0;
   function reviewStatus(message='',kind=''){el('reviewStatus').textContent=message;el('reviewStatus').className=kind}
   function reviewControls(){
     el('reviewApply').disabled=reviewBusy||!reviewDirty();
-    el('reviewDownload').disabled=reviewBusy||reviewDirty();
+    el('reviewDownload').disabled=reviewBusy||reviewDirty()||!filenameValid();
+    el('reviewFilename').disabled=reviewBusy;
     el('reviewClose').disabled=reviewBusy;
     el('reviewPrev').disabled=reviewBusy||reviewPage<=1;
     el('reviewNext').disabled=reviewBusy||reviewPage>=result.page_count;
@@ -123,6 +168,7 @@
     }catch(e){reviewStatus(e.message,'error')}
     finally{reviewBusy=false;reviewControls()}
   };
+  initFilename();
   window.addEventListener('beforeunload',e=>{if(reviewDirty()){e.preventDefault();e.returnValue=''}});
 
 })();
