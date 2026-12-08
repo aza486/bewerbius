@@ -48,3 +48,14 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 #reviewStatus:not(:empty){padding:9px 18px;border-top:1px solid var(--line);max-height:18vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 #reviewStatus.error{color:#ffd4b5;background:#382b23}#reviewStatus.success{color:var(--success)}
 @media(max-width:750px){.review-columns{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.review-preview{border-right:0;border-bottom:1px solid var(--line)}.review-head,.review-footer{padding:9px}.review-footer .actions{width:100%;justify-content:flex-end}}
+
+/* Shared download filename preference. */
+.download-name-box{border-bottom:1px solid var(--line);padding-top:8px;padding-bottom:12px}
+.filename-input{display:flex;align-items:center;gap:8px;min-width:0}
+.filename-input input{flex:1;min-width:0}
+.filename-input>span{font-size:12px;color:var(--muted);flex:none}
+.review-filename{flex:1;min-width:min(100%,240px);max-width:440px}
+.review-filename label,.download-name-box label{margin-top:0}
+.review-filename p,.download-name-box p{margin-top:4px;overflow-wrap:anywhere}
+.filename-error{color:#ffd4b5!important}
+.filename-input input[aria-invalid=true]{border-color:#ff826f}
