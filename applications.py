@@ -160,6 +160,32 @@ def subject(title,de):
         return 'Bewerbung als '+title
     return title
 
+def application_email(job_title, salutation, company, applicant, language='de'):
+    """Build a short draft from the final local field values, never an AI call."""
+    def single(value): return ' '.join(value.split())
+    title=single(job_title)
+    greeting=single(salutation).rstrip(',! .')
+    company=single(company)
+    applicant=single(applicant)
+    if language=='de':
+        title=re.sub(r'^(?:Bewerbung\s+als\s+)+','',title,flags=re.I).strip()
+        if greeting.casefold() in ('','sehr geehrte damen und herren','guten tag','hallo','dear hiring team'):
+            greeting=f'Hallo {company}-Team' if company else 'Guten Tag'
+        mail_subject='Bewerbung als '+title if title else 'Bewerbung'
+        body=f'{greeting},\n\nhiermit bewerbe ich mich als {title}. Mein Anschreiben finden Sie im Anhang.\n\nMit freundlichen Grüßen'
+        if not title: body=f'{greeting},\n\nhiermit bewerbe ich mich auf die ausgeschriebene Stelle. Mein Anschreiben finden Sie im Anhang.\n\nMit freundlichen Grüßen'
+    else:
+        title=re.sub(r'^(?:Application\s+(?:for|as)\s+)+','',title,flags=re.I).strip()
+        if greeting.casefold() in ('','dear hiring team','dear sir or madam','hello','hi'):
+            greeting=f'Hello {company} team' if company else 'Hello'
+        mail_subject='Application for '+title if title else 'Application'
+        body=f'{greeting},\n\nI would like to apply for the {title} position. Please find my cover letter attached.\n\nKind regards' if title else f'{greeting},\n\nI would like to apply for the advertised position. Please find my cover letter attached.\n\nKind regards'
+    if applicant: body+='\n'+applicant
+    return dict(subject=mail_subject,body=body)
+
+def result_email(fields,language):
+    return application_email(fields['job_title'],fields['salutation'],fields['company_name'],fields['applicant_name'],language)
+
 def length_budget(block):
     original=len(' '.join(block['text'].split()))
     return original,max(1,round(original*1.10))
@@ -397,8 +423,10 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     sources=research.get('sources',[])
     sources=[s for s in sources if isinstance(s,str) and s.startswith('https://') and len(s)<=2000 and not invalid_chars(s)][:4] if isinstance(sources,list) else []
     result=dict(ok=True,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
+    mail_fields={k:fields[k] for k in ('job_title','salutation','company_name','applicant_name')}
+    result['email']=result_email(mail_fields,language)
     draft_id=uuid4().hex
-    draft=dict(id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
+    draft=dict(mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
     RESULTS.clear()
     RESULTS[draft_id]=draft
     return result_response(draft)
@@ -512,7 +540,12 @@ def revise_result(req):
     elif not companies:
         recipients=[current[bid].split('\n',1)[0] for bid,r in rules.items() if r.mode=='field' and r.field=='company_recipient']
         if len(recipients)==1: result['company']=recipients[0]
-    updated={**draft,'pdf':output,'result':result,'revision':draft['revision']+1,'updated':time.monotonic()}
+    mail_fields={**draft['mail_fields'],'company_name':result['company']}
+    for field in ('job_title','salutation','applicant_name'):
+        values=[current[bid] for bid,r in rules.items() if r.mode=='field' and r.field==field]
+        if len(values)==1: mail_fields[field]=values[0]
+    result['email']=result_email(mail_fields,draft['language'])
+    updated={**draft,'mail_fields':mail_fields,'pdf':output,'result':result,'revision':draft['revision']+1,'updated':time.monotonic()}
     RESULTS[req.result_id]=updated
     event('result_revised',blocks=len(req.replacements),revision=updated['revision'])
     return result_response(updated)
