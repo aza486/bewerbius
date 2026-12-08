@@ -62,3 +62,11 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 
 .split-controls{border:1px solid var(--line);border-radius:7px;padding:10px;margin:12px 0;background:#141418}
 .split-controls h3{font-size:13px;margin:0 0 4px}.split-controls .actions{margin:8px 0}.split-controls button{white-space:normal;text-align:left;font-size:12px}
+
+.application-mail{padding:14px;border:1px solid var(--line);border-radius:8px;margin:12px 0;background:#141418}
+.profile-panel>.application-mail{margin:12px}
+.mail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mail-head button{font-size:11px;padding:4px 8px}
+.mail-head label{margin:8px 0 4px}
+.application-mail textarea{line-height:1.55;resize:vertical}
+.application-mail [role=status]:not(:empty){margin-top:5px}
