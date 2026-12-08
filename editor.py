@@ -35,6 +35,7 @@ class Rule(BaseModel):
 class Configuration(BaseModel):
     model_config=ConfigDict(extra='forbid')
     name:str=Field(min_length=1,max_length=120)
+    # Legacy 'other' remains readable; only the two supported types can be saved.
     document_type:Literal['cover_letter','resume','other']='cover_letter'
     rules:list[Rule]=Field(max_length=3000)
     splits:dict[str,list[StrictInt]]=Field(default_factory=dict,max_length=3000)
@@ -116,6 +117,8 @@ def template_readiness(tid:str):
 
 @router.put('/templates/{tid}/config')
 def set_config(tid:str,c:Configuration):
+    if c.document_type not in ('cover_letter','resume'):
+        err('invalid_document_type','Bitte Anschreiben oder Lebenslauf als Dokumenttyp wählen.')
     validate_config(c,info(tid,c.splits)); value=c.model_dump(mode='json'); atomic(config_path(tid),value); return value
 
 @router.post('/templates/{tid}/split-preview')
