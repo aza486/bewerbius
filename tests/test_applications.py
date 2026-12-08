@@ -345,3 +345,77 @@ def test_result_editor_expired(setup,monkeypatch):
     assert c.get('/applications/result/'+rid+'/pages/1.png').status_code==409
     assert c.post('/applications/revise',json={'result_id':rid,'revision':0,'replacements':{'p1-b009':'Mitarbeit'}}).status_code==409
     assert rid not in app.RESULTS
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_recipient_combined_or_split_roundtrip(tmp_path,monkeypatch,split):
+    monkeypatch.setattr(server,'DATA',tmp_path/'templates')
+    monkeypatch.setenv('BEWERBIUS_N8N_URL','http://n8n:5678/webhook/bewerbius-v1')
+    monkeypatch.setenv('BEWERBIUS_WEBHOOK_TOKEN','x'*32)
+    c=TestClient(server.app)
+    with pdf.open() as d:
+        page=d.new_page()
+        # A 12pt font has overlapping nominal bounding boxes at 14pt leading.
+        for y,text in [(70,'Alte Firma GmbH'),(84,'Alte Strasse 1'),(98,'01234 Altstadt'),(150,'Bewerbung als Sachbearbeiter'),(190,'Sehr geehrte Damen und Herren,'),(230,'Ich arbeite gerne im Team.'),(244,'Ich bringe Erfahrung mit.'),(300,'Mit freundlichen Gruessen'),(350,'01. Januar 2026')]:
+            page.insert_text((40,y),text,fontsize=12)
+        source=d.tobytes()
+    upload=c.post('/analyze',content=source)
+    assert upload.status_code==200,upload.text[:400]
+    a=upload.json();tid=a['template_id'];endpoint='/editor/templates/'+tid
+    root=next(b for b in a['pages'][0]['blocks'] if b['text'].startswith('Alte Firma'))
+    assert root['line_count']==3
+    unchanged={b['id'] for b in a['pages'][0]['blocks'] if b['id']!=root['id']}
+    cuts={root['id']:[1]} if split else {}
+    if split:
+        for bad in ([0],[3],[1,1],[2,1]):
+            assert c.post(endpoint+'/split-preview',json={'splits':{root['id']:bad}}).status_code==422
+        preview=c.post(endpoint+'/split-preview',json={'splits':cuts})
+        assert preview.status_code==200,preview.text[:400]
+        blocks=preview.json()['pages'][0]['blocks']
+        parts=[b for b in blocks if b.get('split_parent')==root['id']]
+        assert [b['line_count'] for b in parts]==[1,2]
+        assert parts[0]['text']=='Alte Firma GmbH'
+        assert unchanged.issubset({b['id'] for b in blocks})
+        assert c.get('/templates/'+tid).json()==a  # preview does not save
+        assignments=[(parts[0]['id'],'company_name'),(parts[1]['id'],'company_address')]
+    else:
+        blocks=a['pages'][0]['blocks']
+        assignments=[(root['id'],'company_recipient')]
+    for prefix,field in [('Bewerbung als','job_title'),('Sehr geehrte','salutation'),('01. Januar','date')]:
+        assignments.append((next(b['id'] for b in blocks if b['text'].startswith(prefix)),field))
+    cfg={'name':'Empfänger-Test','splits':cuts,'rules':[{'block_id':bid,'mode':'field','field':field} for bid,field in assignments]}
+    saved=c.put(endpoint+'/config',json=cfg)
+    assert saved.status_code==200,saved.text[:400]
+    assert c.get(endpoint+'/config').json()['splits']==cuts
+    assert c.get('/templates/'+tid).json()['pages'][0]['blocks']==blocks
+    assert c.get(endpoint+'/readiness').json()['ready']
+    assert c.put('/profiles/current',json=EXAMPLE).status_code==200
+    calls=[]
+    def fake(payload):
+        calls.append(payload)
+        return {'version':1,'action':'generate','job_title':'Büroassistenz','research':RESEARCH,'blocks':[]}
+    monkeypatch.setattr(app,'call_n8n',fake)
+    req=dict(template_id=tid,job='Wir suchen eine kaufmännische Assistenz zur Pflege von Bestandsdaten und Unterstützung in der Organisation unseres Büros.',consent=True)
+    generated=generate(c,req)
+    assert generated.status_code==200,generated.text[:500]
+    result=generated.json()
+    assert len(calls)==1 and calls[0]['blocks']==[]
+    with pdf.open(stream=base64.b64decode(result['pdf_base64']),filetype='pdf') as d:
+        text=d[0].get_text()
+        assert 'Musterfirma GmbH' in text and 'Musterstraße 1' in text and '01234 Musterstadt' in text
+        assert 'Alte Firma GmbH' not in text and 'Ich bringe Erfahrung mit.' in text
+    bid=assignments[0][0]
+    replacement='Neue Firma GmbH' if split else 'Neue Firma GmbH\nMusterstraße 1\n01234 Musterstadt'
+    revised=c.post('/applications/revise',json={'result_id':result['result_id'],'revision':0,'replacements':{bid:replacement}})
+    assert revised.status_code==200,revised.text[:500]
+    assert revised.json()['company']=='Neue Firma GmbH'
+    assert len(calls)==1
+    assert c.get('/templates/'+tid+'/pdf').content==source
+    if split:
+        # A removed parent cannot be edited alongside its children.
+        rejected=c.put(endpoint+'/config',json={**cfg,'rules':cfg['rules']+[{'block_id':root['id'],'mode':'manual','manual_text':'Unzulässig'}]})
+        assert rejected.status_code==422
+        assert c.get(endpoint+'/config').json()['splits']==cuts
+        restored=c.put(endpoint+'/config',json={'name':'Zurückgesetzt','rules':[],'splits':{}})
+        assert restored.status_code==200
+        assert c.get('/templates/'+tid).json()==a
