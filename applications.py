@@ -171,6 +171,9 @@ def greeting_continuation(idx,active):
     greetings=[r for r in active if r.mode=='field' and r.field=='salutation']
     if len(greetings)!=1: return None
     b=idx[greetings[0].block_id][1]; x,y=b['bbox'][0],b['bbox'][3]
+    if b.get('split_parent'):
+        sibling=next((v[1] for v in idx.values() if v[1].get('split_parent')==b['split_parent'] and v[1].get('split_start')==b['split_end']),None)
+        if sibling: return sibling['id']
     candidates=[v[1] for v in idx.values() if v[1]['page']==b['page'] and v[1]['bbox'][1]>=y-.01 and abs(v[1]['bbox'][0]-x)<=max(4,b['font_size']*.75)]
     return min(candidates,key=lambda v:v['bbox'][1])['id'] if candidates else None
 
