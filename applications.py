@@ -318,11 +318,13 @@ def generate_application(req):
     if len(ai)>50: fail('too_many_ai_blocks','Maximal 50 KI-Bereiche pro Anschreiben.')
     blocks=[]
     first=greeting_continuation(idx,active)
-    for bid,r in ai.items():
+    ordered_ai=sorted(ai.items(),key=lambda entry:(idx[entry[0]][1]['page'],idx[entry[0]][1]['bbox'][1],idx[entry[0]][1]['bbox'][0]))
+    for position,(bid,r) in enumerate(ordered_ai):
         b=idx[bid][1]
         area=r.area or b['area']; capacity=max(1,round(b['estimated_characters']*(area[2]-area[0])*(area[3]-area[1])/max(1,(b['area'][2]-b['area'][0])*(b['area'][3]-b['area'][1]))))
         target,maximum=length_budget(b)
-        blocks.append(dict(block_id=bid,mode=r.mode,label=r.label,instruction=r.instruction,original_text=b['text'],estimated_characters=min(20000,capacity,maximum),target_characters=target,max_characters=maximum,target_lines=b['line_count'],original_line_height=b['line_height'],paragraph_position='after_salutation' if bid==first else 'independent'))
+        role='introduction' if bid==first else 'closing' if re.match(r'^(?:über (?:die|eine) (?:gelegenheit|einladung)|ich freue mich (?:auf|über)|gerne (?:möchte|würde) ich|für ein persönliches gespräch|i look forward|i would welcome)',b['text'].strip(),re.I) else 'body'
+        blocks.append(dict(block_id=bid,mode=r.mode,label=r.label,instruction=r.instruction,original_text=b['text'] if r.mode=='adapt' else '',section_role=role,section_index=position+1,section_count=len(ordered_ai),estimated_characters=min(20000,capacity,maximum),target_characters=target,max_characters=maximum,target_lines=b['line_count'],original_line_height=b['line_height'],paragraph_position='after_salutation' if bid==first else 'independent'))
     # Contact data goes to deterministic local fields, not the model as a separate profile object.
     facts={k:v for k,v in profile.items() if k!='personal_information'}
     payload=dict(version=1,action='generate',job=req.job.strip(),url=req.url,company=req.company,contact=req.contact,job_title=req.job_title,salutation=req.salutation,notes=req.notes,profile=facts,blocks=blocks)
@@ -394,7 +396,13 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             history.setdefault(bid,[]).append({'actual_lines':actual,'characters':count,'code':problem['code']})
             problem={**problem,'target_lines':lines,'target_characters':target,'suggested_characters':suggested,'actual_characters':count,'attempt':per_block.get(bid,0)+1,'previous_measurements':history[bid][-12:],'paragraph_position':'after_salutation' if continuation(bid) else 'independent'}
             event('paragraph_repair',block=bid,attempt=problem['attempt'],actual_lines=actual,target_lines=lines,actual_characters=count,suggested_characters=suggested)
-            fix=call_n8n(dict(version=1,action='repair',block_id=bid,text=old,problem=problem,language=language,candidate_count=3,candidate_characters=repair_targets(count,suggested,problem['code'])))
+            repair_research={k:research.get(k) for k in ('company_name','facts','sources') if k in research}
+            if req.company and research_value(research,'company_name').casefold()!=req.company.casefold():
+                repair_research={'company_name':fields['company_name'],'facts':[],'sources':[]}
+            context=dict(job=req.job.strip(),job_title=fields['job_title'],company=fields['company_name'],salutation=fields['salutation'],notes=req.notes,profile={k:v for k,v in profile.items() if k!='personal_information'},research=repair_research,block=dict(mode=ai[bid].mode,label=ai[bid].label,instruction=ai[bid].instruction),other_paragraphs=[{'block_id':other,'text':replacements[other]} for other in ai if other!=bid])
+            # Bound optional surrounding context; the current job and confirmed profile remain available.
+            if len(json.dumps(context,ensure_ascii=False))>240000: context['other_paragraphs']=[]
+            fix=call_n8n(dict(version=1,action='repair',block_id=bid,text=old,problem=problem,language=language,candidate_count=3,candidate_characters=repair_targets(count,suggested,problem['code']),context=context))
             if fix.get('version')!=1 or fix.get('action')!='repair': fail('invalid_workflow_result','Ungültige Layout-Korrekturantwort.',502)
             revised=normalized(bid,parse_blocks(fix,{bid})[bid])
             variants=[revised]

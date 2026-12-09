@@ -21,4 +21,43 @@ check('Beschädigte Nachrecherche wird verworfen',()=>{const c=run('Recherche au
 check('Kurzer Absatz wird erweitert statt gekürzt',()=>{const p=run('Auftrag validieren',{body:{version:1,action:'repair',block_id:'p1-b006',text:'Kurzer Text',problem:{code:'underflow',block_id:'p1-b006',actual_lines:1,target_lines:2,paragraph_position:'after_salutation'},language:'de'}});const a=run('Gezielte Layout-Kürzung vorbereiten',p).apiBody;assert.match(a.input[0].content,/underflow/);assert.match(a.input[0].content,/ausführlicher/);assert.equal(JSON.parse(a.input[1].content).problem.target_lines,2);});
 check('Absatzposition und Originalzeilen im Schreibauftrag',()=>{run('Auftrag validieren',{body:{...p,blocks:[{...p.blocks[0],target_lines:4,paragraph_position:'independent'}]}});const a=run('Dynamischen Schreibauftrag vorbereiten',{research:r}).apiBody;assert.match(a.input[0].content,/paragraph_position=independent/);assert.equal(JSON.parse(a.input[1].content).blocks[0].target_lines,4);});
 check('Drei Korrekturvarianten mit verbindlichen Schlüsseln',()=>{const p=run('Auftrag validieren',{body:{version:1,action:'repair',block_id:'p1-b006',text:'Zu langer Text',problem:{code:'overflow',block_id:'p1-b006',actual_lines:5,target_lines:4},language:'de',candidate_count:3,candidate_characters:[90,100,110]}});const a=run('Gezielte Layout-Kürzung vorbereiten',p).apiBody;assert.deepEqual(a.text.format.schema.properties.blocks.properties[p.block_id].required,['v1','v2','v3']);assert.deepEqual(JSON.parse(a.input[1].content).candidate_characters,[90,100,110]);const out=run('Kürzung validieren',reply({blocks:{[p.block_id]:{v1:'Kurz',v2:'Mittellang',v3:'Längere Version'}}}));assert.deepEqual(out.candidates,['Mittellang','Längere Version']);assert.throws(()=>run('Kürzung validieren',reply({blocks:{[p.block_id]:{v1:'Kurz',v2:'Mitte'}}})));});
+
+check('Neugenerierung ohne Originaltext und unabhängige Inhaltsprüfung',()=>{
+ const q={...p,blocks:[{...p.blocks[0],mode:'generate',original_text:'Alte Firma GeekWeek genucenter',section_role:'closing'}, {...p.blocks[0],block_id:'p1-b017',mode:'adapt',original_text:'Alter Stilbeispieltext'}]};
+ run('Auftrag validieren',{body:q});
+ const prepared=run('Dynamischen Schreibauftrag vorbereiten',{research:r});
+ const input=JSON.parse(prepared.apiBody.input[1].content);
+ assert.equal(prepared.apiBody.model,'gpt-5-mini');
+ assert.equal(Object.hasOwn(input.blocks[0],'original_text'),false);
+ assert.equal(input.blocks[1].original_text,'Alter Stilbeispieltext');
+ assert(!JSON.stringify(prepared.apiBody).includes('GeekWeek'));
+ const d=run('Generierung validieren',reply({job_title:'Büroassistenz',blocks:{'p1-b006':'Ich möchte an der GeekWeek teilnehmen.','p1-b017':'Ich arbeite mit Excel.'}}));
+ const a=run('Inhaltliche Qualitätsprüfung vorbereiten',d).apiBody;
+ const review=JSON.parse(a.input[1].content);
+ assert.equal(a.model,'gpt-5-mini');
+ assert.equal(review.job,q.job);
+ assert.equal(review.profile.skills[0].name,'Excel');
+ assert.equal(review.research.company_name,r.company_name);
+ assert(review.blocks.every(b=>!Object.hasOwn(b,'original_text')));
+ assert.equal(review.draft[0].text,'Ich möchte an der GeekWeek teilnehmen.');
+ assert.throws(()=>run('Qualitätsprüfung validieren',reply({blocks:{'p1-b006':'Korrigiert'}})),/fehlend=p1-b017/);
+ const out=run('Qualitätsprüfung validieren',reply({blocks:{'p1-b006':'Ich freue mich auf ein persönliches Gespräch.','p1-b017':'Ich arbeite mit Excel.'}}));
+ assert.equal(out.job_title,d.job_title);
+ assert.deepEqual(out.research,d.research);
+ assert(!JSON.stringify(out.blocks).includes('GeekWeek'));
+});
+check('Reparatur erhält aktuellen Kontext',()=>{
+ const context={job:p.job,profile:p.profile,research:r};
+ const req=run('Auftrag validieren',{body:{version:1,action:'repair',block_id:'p1-b006',text:'Zu langer Text',problem:{code:'overflow',block_id:'p1-b006'},language:'de',context}});
+ const a=run('Gezielte Layout-Kürzung vorbereiten',req).apiBody;
+ assert.equal(a.model,'gpt-5-mini');
+ assert.deepEqual(JSON.parse(a.input[1].content).context,context);
+});
+check('Qualitätsprüfung ist im Erfolgspfad und bei leeren Blöcken überspringbar',()=>{
+ assert.equal(w.connections['Generierung validieren'].main[0][0].node,'KI-Abschnitte vorhanden?');
+ assert.equal(w.connections['KI-Abschnitte vorhanden?'].main[0][0].node,'Inhaltliche Qualitätsprüfung vorbereiten');
+ assert.equal(w.connections['KI-Abschnitte vorhanden?'].main[1][0].node,'JSON an Bewerbius zurückgeben');
+ assert.equal(w.connections['Qualitätsprüfung validieren'].main[0][0].node,'JSON an Bewerbius zurückgeben');
+});
+
 console.log(`${count} Workflow-Tests bestanden (simulierte OpenAI-Antworten; kein n8n-Live-Import).`);

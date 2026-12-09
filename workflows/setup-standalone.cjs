@@ -30,7 +30,7 @@ async function main() {
 
   stage = 'OpenAI model access';
   // This checks authentication and model visibility, not billing or web search.
-  const response = await fetch('https://api.openai.com/v1/models/gpt-4.1-mini', {
+  const response = await fetch('https://api.openai.com/v1/models/gpt-5-mini', {
     headers: { Authorization: 'Bearer ' + apiKey },
     signal: AbortSignal.timeout(20000),
     redirect: 'error',
@@ -63,7 +63,7 @@ async function main() {
       requests++;
     }
   }
-  if (webhooks !== 1 || requests !== 4) throw new Error('Unexpected node count');
+  if (webhooks !== 1 || requests !== 5) throw new Error('Unexpected node count');
 
   // Use container shared memory, not a bind mount or persistent volume.
   // The decrypted credential file is transient and mode 0600.

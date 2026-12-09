@@ -3,7 +3,7 @@
 ## Voraussetzungen
 
 - Bestehendes n8n, z. B. self-hosted 2.x; die Node-Typen entsprechen dem bisherigen Workflow. Noch kein Live-Import in n8n getestet.
-- OpenAI-API-Projekt mit gültigem Key, Guthaben/Abrechnung, Zugriff auf `gpt-4.1-mini`, Responses API und `web_search`. ChatGPT-Abonnements enthalten keine API-Nutzung.
+- OpenAI-API-Projekt mit gültigem Key, Guthaben/Abrechnung, Zugriff auf `gpt-5-mini`, Responses API und `web_search`. ChatGPT-Abonnements enthalten keine API-Nutzung.
 - Bewerbius auf einem vertrauenswürdigen Host mit lokalem Zugriff oder SSH-Tunnel. Keine öffentliche Freigabe: die UI und PDF-API haben noch keine Nutzer-Authentifizierung.
 
 ## 1. Server konfigurieren
@@ -42,11 +42,12 @@ Alternativ bei einem externen n8n eine erreichbare **HTTPS-Produktions-URL** set
 1. In n8n `workflows/bewerbius-v1.json` importieren (Import from File). Alter Workflow bleibt unverändert. Der neue Workflow heißt **Bewerbius – Anschreiben & Layoutkorrektur v1**; sein Pfad `bewerbius-v1` ist unabhängig vom bisherigen Pfad.
 2. In `Bewerbius Webhook` steht Authentication auf **Header Auth**. Ein neues Header-Auth-Credential erstellen: Name des HTTP-Headers `X-Bewerbius-Token`, Value der Wert von `BEWERBIUS_WEBHOOK_TOKEN` aus `.env`. Den Token nur lokal anzeigen/kopieren, nie in einen Chat oder Screenshot mit Credentials kopieren. Lokal anzeigen: `sed -n 's/^BEWERBIUS_WEBHOOK_TOKEN=//p' .env`.
 3. Ein HTTP **Bearer Auth** Credential erstellen, z. B. `Bewerbius OpenAI`. Als Bearer Token den OpenAI-API-Key einfügen, ohne zusätzliches `Bearer `-Präfix. Existiert schon ein passendes Credential, kann dieses verwendet werden.
-4. In allen vier HTTP Request Nodes das gleiche Bearer-Credential auswählen:
+4. In allen fünf HTTP Request Nodes das gleiche Bearer-Credential auswählen:
    - `02 · Recherche-Agent + Websuche`
    - `02b · PLZ-Nachrecherche (Websuche)`
    - `OpenAI · Anschreiben schreiben und prüfen`
    - `OpenAI · Betroffenen Absatz kürzen`
+   - `OpenAI · Inhalt unabhängig prüfen`
 5. Speichern und aktivieren bzw. veröffentlichen. Die Produktions-URL muss mit `BEWERBIUS_N8N_URL` übereinstimmen. `webhook-test` funktioniert nur während einer manuellen Testausführung und wird vom Backend abgelehnt.
 6. In den Workflow-Einstellungen prüfen, dass erfolgreiche/fehlgeschlagene/manuelle Ausführungsdaten und Fortschrittsdaten nicht dauerhaft gespeichert werden. Das Export-JSON setzt diese Werte bereits auf aus. Falls zur Fehlersuche vorübergehend aktiviert, enthalten Ausführungsdaten ggf. personenbezogene Angaben. Ausführungsdaten/Backups entsprechend behandeln. `store:false` in OpenAI-Aufrufen vermeidet die reguläre Speicherung von Responses zur späteren API-Abfrage, ist jedoch **keine** Garantie für vollständige Datenlöschung oder Zero Data Retention.
 
@@ -71,7 +72,7 @@ Erwartet: `{"ok":true,"version":"0.4.0","phase":4}` und `{"configured":true,"doc
 
 Bewerbius sendet einen begrenzten Auftrag an n8n. Der Forschungsagent erhält Stellenangaben, aber kein separates Kompetenzprofil. Der Schreibagent erhält die Kompetenzdaten ohne das separate Objekt `personal_information` sowie die ausdrücklich freigegebenen KI-Originaltexte, Feldanweisungen und recherchierte Daten. Freitext kann dennoch personenbezogene Angaben enthalten. Manuelle und gesperrte Abschnitte werden nicht zur Textgenerierung geschickt. Name, Kontakt, Datum und Feldwerte werden lokal eingesetzt. Es gibt keine feste Absatzanzahl. Korrekte Rechtschreibung ist Bestandteil des Schreibprompts; noch keine unabhängige separate Korrekturrunde. Die Python-Engine prüft die tatsächliche Layoutpassung und fordert höchstens zwei gezielte Kürzungen für überlaufende KI-Blöcke pro Bewerbung an. Bei festen/manuellen Feldern wird niemals automatisch gekürzt. Fehlende Pflichtwerte blockieren die Ausgabe mit einem Feldhinweis; keine erfundene Anschrift. Bei API-/Layoutfehlern keine unvollständige PDF-Ausgabe.
 
-Der Workflow verwendet `gpt-4.1-mini` als Ausgangspunkt aus dem alten Workflow. Modell in den Code-Nodes mit `apiBody.model` ändern, wenn die API-Kompatibilität geprüft wurde. Die Anzahl der API-Aufrufe liegt im vorgesehenen Pfad bei 2 bis 5 (Recherche, ggf. Adress-Nachrecherche, Schreiben, bis zu zwei Kürzungen). Jede Recherche kann intern mehrere Websuchen auslösen. API-Kosten variieren. Die App prüft die Struktur und den Layoutvertrag, nicht die Wahrheit jedes KI-generierten Satzes. Eigene Profilangaben und Ergebnis müssen kontrolliert werden.
+Der Workflow verwendet `gpt-5-mini` als Ausgangspunkt aus dem alten Workflow. Modell in den Code-Nodes mit `apiBody.model` ändern, wenn die API-Kompatibilität geprüft wurde. Die Anzahl der API-Aufrufe liegt im vorgesehenen Pfad bei 2 bis 5 (Recherche, ggf. Adress-Nachrecherche, Schreiben, bis zu zwei Kürzungen). Jede Recherche kann intern mehrere Websuchen auslösen. API-Kosten variieren. Die App prüft die Struktur und den Layoutvertrag, nicht die Wahrheit jedes KI-generierten Satzes. Eigene Profilangaben und Ergebnis müssen kontrolliert werden.
 
 Phase 4 unterstützt Anschreiben. Lebenslauf, visuelles Nachrücken, Änderungsverlauf, mehrere Profile, Nutzer-Authentifizierung und ein unabhängiger Korrektur-Agent sind noch nicht umgesetzt. Bei 401/403 n8n Header-Auth und OpenAI-Credentials prüfen; bei 404 Aktivierung und Produktions-URL; bei Timeout die n8n-Ausführung prüfen. Der Server wartet synchron pro Workflow-Aufruf maximal 600 Sekunden; keine automatischen Transport-Retries, um versehentliche doppelte API-Aufrufe zu vermeiden. Die lokale Web-App ist kein Multiuser-Produkt und das gemeinsame Docker-Netzwerk ist vertrauenswürdig zu halten.
 
@@ -84,3 +85,7 @@ Bei Problemen `docker compose logs --since 15m pdf-engine | grep 'bewerbius trac
 ## Update 0.4.6 / Workflow v1.4
 
 Alten Workflow deaktivieren, `workflows/bewerbius-v1.json` importieren, vorhandenes Header-Auth- und OpenAI-Bearer-Credential zuordnen und veröffentlichen. Die Webhook-URL bleibt unverändert. Der Reparaturzweig verarbeitet jetzt auch `underflow` (zu kurze Absätze). Die historischen Node-Namen bleiben für bestehende Verbindungen und Fehlerdiagnosen erhalten.
+
+## Workflow v1.7 – inhaltliche Qualitätsprüfung
+
+Alle OpenAI-Aufrufe nutzen GPT-5 mini mit niedrigem Reasoning-Aufwand. Die Modellreihe ist bereits als deprecated gelistet; vor dem Einsatz Modellzugriff im eigenen API-Projekt prüfen. KI-Neugenerierung übermittelt keine alten Absatztexte an OpenAI; KI-Anpassung erhält sie ausschließlich als Stilreferenz. Nach der initialen JSON-Validierung prüft ein separater OpenAI-Aufruf alle freigegebenen Absätze auf Stellenrelevanz und belegte Aussagen und korrigiert sie bei Bedarf. Bei fehlenden KI-Blöcken wird der Prüfschritt übersprungen. Die finale Validierung erzwingt weiterhin genau die freigegebenen IDs. Layoutkorrektur erhält vom aktualisierten Python-Backend den aktuellen Stellen- und Profilkontext. Die unabhängige Prüfung verursacht einen zusätzlichen API-Aufruf, ist keine Garantie für faktische Richtigkeit und ersetzt keine menschliche Prüfung. Für vorhandene n8n-Installationen: Workflow v1.7 importieren, bisherigen Workflow mit identischem Webhookpfad deaktivieren, Header-Auth und alle fünf Bearer-Auth-Nodes zuweisen, speichern und veröffentlichen. Backend ebenfalls aktualisieren.
