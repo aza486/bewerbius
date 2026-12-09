@@ -462,3 +462,16 @@ def test_result_email_follows_manual_title_revision(setup,monkeypatch):
     assert revised.json()['email']['subject']=='Bewerbung als Assistenz'
     assert 'als Assistenz.' in revised.json()['email']['body']
     assert len(calls)==1
+
+
+def test_generated_typographic_hyphens_are_pdf_compatible():
+    assert app.pdf_typographic_hyphens('Full\u2011Stack und KI\u2010Workflows')=='Full-Stack und KI-Workflows'
+    assert app.natural_style('Full\u2011Stack, OpenAI\u2010API, 13 × 18 cm, −5, Müller')=='Full-Stack, OpenAI-API, 13 × 18 cm, −5, Müller'
+    assert app.pdf_typographic_hyphens('ÄÖÜ ß − × —')=='ÄÖÜ ß − × —'
+
+
+def test_generated_title_normalizes_nonbreaking_hyphen(setup):
+    c,p,_=setup
+    req=app.Application.model_validate(p)
+    result=app.field_values(req,EXAMPLE,RESEARCH,'Full\u2011Stack Developer')
+    assert result['job_title']=='Bewerbung als Full-Stack Developer'

@@ -220,9 +220,16 @@ def german_case(text,continuation=False):
     text=re.sub(r'\b([Bb]erücksichtigung) meiner [Bb]ewerbung\b','Berücksichtigung meiner Bewerbung',text)
     return text
 
+def pdf_typographic_hyphens(text):
+    # U+2010 and U+2011 are typographic hyphens, not minus signs.
+    # Convert only these variants; keep accents, mathematical symbols and
+    # every other character intact so the font checks remain authoritative.
+    return text.translate({0x2010: 0x002D, 0x2011: 0x002D})
+
 def natural_style(text,language='de'):
     # Only generated prose, never company/contact data or protected text.
     # Preserve ordinary hyphens, negative signs and named technical terms.
+    text=pdf_typographic_hyphens(text)
     text=re.sub(r'(?<=\d)\s*[xX×]\s*(?=\d)', ' × ',text)
     text=re.sub(r'(?<=\d)\s*[–—]\s*(?=\d)', ' bis ' if language=='de' else ' to ',text)
     text=re.sub(r'\s*[–—]\s*', ', ',text)
@@ -276,7 +283,7 @@ def field_values(req,profile,research,title):
         elif re.match(r'^Frau\s+',raw,re.I): values['salutation']='Sehr geehrte '+raw+','
         elif re.match(r'^Herr\s+',raw,re.I): values['salutation']='Sehr geehrter '+raw+','
         else: values['salutation']='Guten Tag '+raw+','
-    values.update(job_title=subject(req.job_title.strip() or title,de),date=format_date(de),applicant_name=' '.join(filter(None,[p.get('first_name'),p.get('last_name')])),applicant_email=p.get('email',''),applicant_phone=p.get('phone',''),applicant_address=p.get('address',''))
+    values.update(job_title=subject(req.job_title.strip() or pdf_typographic_hyphens(title),de),date=format_date(de),applicant_name=' '.join(filter(None,[p.get('first_name'),p.get('last_name')])),applicant_email=p.get('email',''),applicant_phone=p.get('phone',''),applicant_address=p.get('address',''))
     return values
 
 FIELD_LABELS={'company_recipient':'Unternehmen + Anschrift','company_name':'Unternehmen','company_address':'Anschrift','company_street':'Straße / Hausnummer','company_postal_city':'PLZ / Ort','job_title':'Stellenbezeichnung','salutation':'Anrede','date':'Datum','applicant_name':'Name','applicant_email':'E-Mail','applicant_phone':'Telefon','applicant_address':'Adresse'}
