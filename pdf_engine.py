@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 import hashlib, math, re, subprocess, unicodedata
 import pymupdf as pdf
-from font_library import font_key, exact_font
+from font_library import font_key, exact_font, missing_glyphs, note_font_attempt
 
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 20
@@ -236,7 +236,7 @@ def fallback_name(flags):
     return {'cour':['cour','cobo','coit','cobi'],'tiro':['tiro','tibo','tiit','tibi'],'helv':['helv','hebo','heit','hebi']}[family][int(bold)+2*int(italic)]
 
 def choose_font(doc,p,l,text,allow_fallback):
-    original=name(l['font'])
+    original=name(l['font']); attempts=[]
     # Prefer the exact embedded font (including usable subsets), with glyph coverage verified.
     for xref,ext,typ,base,res,enc,*_ in p.get_fonts(full=True):
         if font_key(base)!=font_key(original): continue
@@ -245,14 +245,28 @@ def choose_font(doc,p,l,text,allow_fallback):
                 f=pdf.Font(fontname=base); buf=None
             else:
                 buf=doc.extract_font(xref)[3]; f=pdf.Font(fontbuffer=buf)
-            if all(f.has_glyph(ord(c),fallback=False) for c in text if not c.isspace()):
-                return f,buf,False
-        except Exception: continue
+            missing=missing_glyphs(f,text)
+            note_font_attempt(attempts,missing)
+            if not missing: return f,buf,False
+        except Exception: note_font_attempt(attempts);continue
     # PDF exports often embed only a subset. Use a matching complete local
     # font before considering a different family or style.
-    local=exact_font(original,text)
+    local=exact_font(original,text,attempts)
     if local is not None: return local
-    if not allow_fallback: raise PDFError('font_unavailable',f'Schrift {original} oder benötigte Zeichen fehlen. Vollständige TTF/OTF unter Schriftarten hochladen oder Ersatzschrift ausdrücklich erlauben.',font_name=original)
+    if not allow_fallback:
+        checked=[v for v in attempts if v is not None]
+        missing=min(checked,key=len) if checked else []
+        codes=[f'U+{cp:04X}' for cp in missing[:12]]
+        if codes:
+            reason='missing_glyphs'
+            message=f'Schrift {original} gefunden, aber benötigte Zeichen fehlen: '+', '.join(codes)+'.'
+        elif attempts:
+            reason='font_read_failed'
+            message=f'Schrift {original} gefunden, aber nicht nutzbar.'
+        else:
+            reason='font_not_found'
+            message=f'Kein passender Schriftschnitt für {original} gefunden.'
+        raise PDFError('font_unavailable',message+' Vollständige TTF/OTF unter Schriftarten hochladen oder Ersatzschrift ausdrücklich erlauben.',font_name=original,font_reason=reason,missing_codepoints=codes,matched_fonts=len(attempts))
     f=pdf.Font(fontname=fallback_name(l['flags']))
     if not all(f.has_glyph(ord(c),fallback=False) for c in text if not c.isspace()):
         raise PDFError('unsupported_glyph','Ersatzschrift enthält nicht alle Zeichen.')
@@ -312,7 +326,7 @@ def prepare(doc,groups,edits):
                 if target is not None and measured<target and measured<=capacity:
                     raise PDFError('underflow','KI-Absatz hat weniger Zeilen als das Original.',bid,actual_lines=measured,target_lines=target,max_lines=target,estimated_characters=item['original_estimated_characters'],reason='original_line_count',**metrics)
         if fit is None: raise PDFError('overflow','Text passt nicht in den ursprünglichen Absatz.' if target is not None else 'Text passt nicht in den gewählten Bereich.',bid,max_lines=min(capacity,target) if target is not None else capacity,estimated_characters=item['original_estimated_characters'] if target is not None else item['estimated_characters'],**({'target_lines':target,'actual_lines':measured,'reason':'original_line_count',**metrics} if target is not None else {}))
-        plans.append(dict(item=item,lines=ls,text=text,area=area,font=f,buf=buf,fallback=fallback,fit=fit))
+        plans.append(dict(item=item,lines=ls,text=text,area=area,font=f,buf=buf,fallback=fallback,fit=fit,target_lines=target))
     for i,a in enumerate(plans):
         for b in plans[:i]:
             if a['item']['page']==b['item']['page'] and areas_conflict(a['area'],a['item'],b['area'],b['item']):
@@ -373,17 +387,33 @@ def render(data,edits,splits=None):
                         if row: p.insert_text((a['area'].x0,base+j*step),row,fontname=fname,fontsize=size,color=rgb,fill_opacity=a['item']['opacity'])
                 except Exception as e: raise PDFError('font_render_failed','Schrift konnte nicht geschrieben werden.',a['item']['id']) from e
                 report.append(dict(block_id=a['item']['id'],lines=len(rows),font_size=round(size,3),font=a['font'].name,font_fallback=a['fallback']))
-            expected_pages[p.number]=(expected,Counter(c for a in pp for row in a['fit'][0] for c in row if c.strip()))
+            expected_pages[p.number]=(expected,Counter(c for a in pp for row in a['fit'][0] for c in row if c.strip()),[a for a in pp if a['target_lines'] is not None])
         if not plans: return data,report
         result=doc.tobytes(garbage=4,deflate=True)
         # Re-open the serialized result; verify preserved and newly written visible text.
         with pdf.open(stream=result,filetype='pdf') as check:
             crosscheck(result,check)
-            for pn,(kept,added) in expected_pages.items():
+            for pn,(kept,added,strict_plans) in expected_pages.items():
                 actual=visible_chars(page_lines(check[pn]))
                 remaining=actual-kept
                 actual_added=Counter()
                 for (ch,*_),n in remaining.items(): actual_added[ch]+=n
                 if kept-actual or actual_added!=added:
                     raise PDFError('output_verification_failed','Erzeugte PDF enthält nicht exakt die erwarteten sichtbaren Zeichen.')
+                # Count the actual newly written text baselines in each AI block.
+                # Coordinates are rounded to 0.1pt by signature(). Every line is
+                # inserted explicitly; verify against the serialized PDF as well.
+                for a in strict_plans:
+                    rows,size,step,base=a['fit']; area=a['area']
+                    expected_y=[base+j*step for j,row in enumerate(rows) if row.strip()]
+                    seen=set()
+                    unexpected=set()
+                    for (ch,x,y),count in remaining.items():
+                        if not count or not (area.x0-.15<=x<=area.x1+.15 and area.y0-.15<=y<=area.y1+.15): continue
+                        closest=min(range(len(expected_y)),key=lambda j:abs(y-expected_y[j]),default=None)
+                        if closest is not None and abs(y-expected_y[closest])<=.15: seen.add(closest)
+                        else: unexpected.add(y)
+                    actual_lines=len(seen)+len(unexpected)
+                    if actual_lines!=a['target_lines'] or unexpected or len(seen)!=len(expected_y):
+                        raise PDFError('output_line_count_mismatch','PDF enthält nicht exakt die vorgesehenen KI-Textzeilen.',a['item']['id'],actual_lines=actual_lines,target_lines=a['target_lines'])
         return result,report

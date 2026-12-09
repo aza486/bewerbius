@@ -59,3 +59,29 @@ def test_native_exact_font():
     if not paths: pytest.skip('Liberation Sans Bold not installed')
     chosen=library.exact_font('LiberationSans-Bold','Bewerbung als Entwickler')
     assert chosen is not None and not chosen[2]
+
+
+def test_regular_face_alias_without_style_confusion():
+    assert library.font_key('LiberationSans')==library.font_key('LiberationSans-Regular')
+    assert library.font_key('ABCDEF+Liberation Sans Regular')==library.font_key('LiberationSans')
+    assert library.font_key('LiberationSans-Bold')!=library.font_key('LiberationSans')
+    assert library.font_key('LiberationSans-Italic')!=library.font_key('LiberationSans')
+
+def test_installed_regular_without_suffix():
+    paths=sorted(Path('/usr/share/fonts').rglob('LiberationSans-Regular.ttf'))
+    if not paths: pytest.skip('Liberation Sans Regular not installed')
+    picked=library.exact_font('LiberationSans','Bewerbung für Entwickler')
+    assert picked is not None and not picked[2]
+    assert library.font_key(picked[0].name)==library.font_key('LiberationSans')
+
+def test_font_diagnoses_absent_glyph(local_font):
+    library.save_font(local_font)
+    with pdf.open() as doc:
+        page=doc.new_page()
+        with pytest.raises(PDFError) as err:
+            choose_font(doc,page,{'font':'LiberationSans-Bold','flags':16},'\u0378',False)
+        assert err.value.problem['font_reason']=='missing_glyphs'
+        assert err.value.problem['missing_codepoints']==['U+0378']
+        with pytest.raises(PDFError) as err:
+            choose_font(doc,page,{'font':'NotInstalled','flags':0},'ABC',False)
+        assert err.value.problem['font_reason']=='font_not_found'

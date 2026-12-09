@@ -382,6 +382,8 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
         except PDFError as exc:
             problem=exc.problem; bid=problem.get('block_id')
             event('layout_failed',code=problem.get('code'),block=bid,actual_lines=problem.get('actual_lines','-'),target_lines=problem.get('target_lines','-'))
+            if problem.get('code')=='font_unavailable':
+                event('font_diagnostic',block=bid,reason=problem.get('font_reason','-'),matched_fonts=problem.get('matched_fonts',0),missing_codepoints=','.join(problem.get('missing_codepoints',[])) or '-')
             if problem.get('code') not in ('overflow','underflow') or bid not in ai:
                 raise HTTPException(422,problem)
             if per_block.get(bid,0)>=MAX_REPAIRS_PER_BLOCK or attempts>=MAX_REPAIRS_TOTAL:
@@ -391,6 +393,11 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             lines=idx[bid][1]['line_count']; actual=problem.get('actual_lines'); count=text_length(old)
             # Measured wrap determines direction; character counts are only estimates.
             suggested=max(1,round(count*lines/actual)) if isinstance(actual,int) and actual>0 else target
+            widths=problem.get('line_widths',[]); width=problem.get('wrap_width',0)
+            if isinstance(actual,int) and actual>lines and width>0 and widths and sum(widths)>0:
+                # Use measured ink, not just row count: keep a modest allowance
+                # for line breaks and avoid filling the last line to its edge.
+                suggested=min(suggested,max(1,round(count*width*(lines-.25)/sum(widths))))
             if problem['code']=='overflow': suggested=min(suggested,max(1,round(count*.90))) if actual is None or actual>lines else suggested
             if problem['code']=='underflow': suggested=max(suggested,round(count*1.10))
             history.setdefault(bid,[]).append({'actual_lines':actual,'characters':count,'code':problem['code']})
@@ -425,7 +432,13 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             warnings.append(f'{bid}: KI-Text ist kürzer als 85 % des Originals. Bitte Inhalt prüfen.')
     for entry in report:
         bid=entry['block_id']
-        if bid in ai: event('paragraph_fit',block=bid,target_lines=idx[bid][1]['line_count'],actual_lines=entry['lines'])
+        if bid in ai:
+            target=idx[bid][1]['line_count']
+            event('paragraph_fit',block=bid,target_lines=target,actual_lines=entry['lines'])
+            if entry['lines']!=target:
+                fail('output_line_count_mismatch','KI-Absatz entspricht nicht der Originalzeilenzahl.',block_id=bid,target_lines=target,actual_lines=entry['lines'])
+        else:
+            event('field_layout',block=bid,mode=next(r.mode for r in active if r.block_id==bid),original_lines=idx[bid][1]['line_count'],actual_lines=entry['lines'])
     event('layout_ok',repairs=attempts)
     if len(pdf)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
     sources=research.get('sources',[])

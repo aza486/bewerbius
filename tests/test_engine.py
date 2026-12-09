@@ -83,3 +83,21 @@ def test_adaptive_field_uses_whitespace_and_protects_neighbours():
     with pytest.raises(PDFError) as err:
         render(data,[{'block_id':b['id'],'text':text,'area':b['original_area']}])
     assert err.value.problem['code']=='overflow'
+
+
+def test_strict_ai_line_count_rejects_eight_rows_and_serializes_five():
+    with p.open() as doc:
+        pg=doc.new_page(width=400,height=400)
+        for i in range(5): pg.insert_text((40,60+i*15),'Original text row',fontsize=12)
+        data=doc.tobytes()
+    block=analyze(data)['pages'][0]['blocks'][0]
+    assert block['line_count']==5
+    edit=dict(block_id=block['id'],target_lines=5,wrap_width=block['original_area'][2]-block['original_area'][0])
+    with pytest.raises(PDFError) as err:
+        render(data,[dict(edit,text='\n'.join(['Text row']*8))])
+    assert err.value.problem['code']=='overflow'
+    assert err.value.problem['actual_lines']==8
+    out,report=render(data,[dict(edit,text='\n'.join(['New row']*5))])
+    assert report[0]['lines']==5
+    with p.open(stream=out,filetype='pdf') as doc:
+        assert len([line for line in doc[0].get_text().splitlines() if line.strip()])==5
