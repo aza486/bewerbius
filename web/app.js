@@ -180,3 +180,64 @@ async function test(render){await save(false);setStatus('Layout wird geprüft �
 $('preflight').onclick=()=>run(()=>test(false));$('render').onclick=()=>run(()=>test(true));window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 initQuick();
 run(library);
+
+
+// Font library is independent of the current template and requires no save.
+{
+  const dialog=$('fontsDialog'), search=$('fontsSearch'), input=$('fontsUpload');
+  let fonts=[], working=false;
+  const status=(text,kind='')=>{ $('fontsStatus').textContent=text;$('fontsStatus').className=kind; };
+  const key=s=>String(s||'').replace(/^[A-Z]{6}\+/,'').replace(/[\s-]+/g,'').toLowerCase();
+  function paintFonts(){
+    const list=$('fontsList'),q=key(search.value);
+    list.replaceChildren();
+    const matches=fonts.filter(f=>!q||[f.name,f.postscript,f.family,f.style].some(v=>key(v).includes(q)));
+    $('fontsCount').textContent=matches.length+' von '+fonts.length+' Schriftschnitten';
+    for(const f of matches){
+      const row=make('div',undefined,'font-row'),labels=make('div');
+      labels.append(make('strong',f.name),make('p',f.postscript+' · '+(f.source==='uploaded'?'Hochgeladen':'Mitgeliefert / System'),'muted small'));
+      row.append(labels);
+      if(f.source==='uploaded'){
+        const button=make('button','Entfernen','danger');button.type='button';button.disabled=working;
+        button.onclick=async()=>{
+          if(working||!confirm('Diese lokal hochgeladene Schrift entfernen? Bestehende Vorlagen bleiben erhalten, können sie aber künftig benötigen.'))return;
+          working=true;controls();
+          try{await api('/fonts/'+f.id,{method:'DELETE'});await refresh();status('Schrift entfernt.','success')}
+          catch(e){status(e.message,'error')}finally{working=false;controls()}
+        };
+        row.append(button);
+      }
+      list.append(row);
+    }
+    if(!matches.length)list.append(make('p','Keine passende lokale Schrift gefunden. Bei Bedarf vollständige Schrift hochladen.','muted'));
+  }
+  function controls(){input.disabled=working;$('fontsClose').disabled=working;paintFonts()}
+  async function refresh(){fonts=await(await api('/fonts')).json();paintFonts()}
+  async function open(fromBlock=false){
+    if(dialog.open)return;
+    const b=fromBlock?current():null;
+    search.value=b?.font||'';
+    $('fontNeeded').textContent=b?'Originalschrift des ausgewählten Blocks: '+b.font:'';
+    status('Schriftbibliothek wird geladen …');dialog.showModal();working=true;controls();
+    try{await refresh();status('')}catch(e){status(e.message,'error')}finally{working=false;controls()}
+  }
+  $('fontsOpen').onclick=()=>open();$('fontsOpenDetail').onclick=()=>open(true);
+  $('fontsClose').onclick=()=>{if(!working)dialog.close()};
+  dialog.addEventListener('cancel',e=>{if(working)e.preventDefault()});
+  search.oninput=paintFonts;
+  input.onchange=async()=>{
+    const chosen=Array.from(input.files);input.value='';
+    if(!chosen.length||working)return;
+    working=true;controls();let count=0;const errors=[];
+    try{
+      for(const f of chosen){
+        try{
+          if(!/\.(ttf|otf)$/i.test(f.name)||f.size>12*1024*1024)throw Error('Nur TTF/OTF bis 12 MiB.');
+          await api('/fonts',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});count++;
+        }catch(e){errors.push(f.name+': '+e.message)}
+      }
+      search.value='';await refresh();
+      status(count+' Schriftdatei(en) bereit.'+(errors.length?'\n'+errors.join('\n'):'')+'\nDie nächste PDF-Generierung verwendet passende Schriften automatisch.',errors.length?'error':'success');
+    }catch(e){status(e.message,'error')}finally{working=false;controls()}
+  };
+}

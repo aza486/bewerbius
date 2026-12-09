@@ -11,6 +11,7 @@ Bewerbius ist eine lokal betriebene Anwendung für individuelle KI-gestützte Be
 ## Funktionen
 
 - Import textbasierter PDF-Vorlagen mit automatischer Textblockerkennung.
+- Lokale Schriftbibliothek mit frei verfügbaren Systemschriften (Liberation, DejaVu, Noto, Lato, Carlito, Caladea) und dauerhaftem TTF/OTF-Upload. Originalschrift zuerst, dann passende lokale Schrift; andere Schriften nur bei erlaubtem Fallback.
 - Visueller Vorlageneditor mit Drag & Drop, dynamischen Feldern, kombinierten Empfängerfeldern und manueller Aufteilung an Zeilengrenzen.
 - Gesperrte, manuelle und KI-bearbeitbare Textbereiche; Layout- und Schriftprüfung.
 - Lokales, wiederverwendbares Kompetenzprofil mit JSON-Schema, Import, Export und Validierung.
@@ -90,6 +91,10 @@ Die letzten Erweiterungen wurden noch nicht als vollständiger Release getestet.
 | 4 – Anschreibengenerierung und Nachbearbeitung | In Entwicklung / Praxistests |
 | 5 – Stellenbezogene Optimierung vorhandener Lebenslauf-PDFs | Geplant |
 | Geführte Einrichtung und vollständige Dokumentation | Geplant / experimenteller Setup-Stand |
+
+## Schriftarten
+
+Die Docker-Installation bringt mehrere frei verfügbare Schriftfamilien mit. Über **Schriftarten** lassen sich weitere statische TTF-/OTF-Dateien hochladen und entfernen. Sie liegen im lokalen Datenvolume neben den Vorlagen, nicht im Repository. Verwende nur vertrauenswürdige Dateien, für die du die erforderlichen Nutzungs- und PDF-Einbettungsrechte besitzt. Variable Fonts, Font Collections und Webfonts werden beim Upload nicht unterstützt. Übereinstimmende interne Schriftbezeichnungen sind keine Garantie für identische Font-Versionen oder Metriken; das Layout wird weiterhin geprüft. Unter Linux ohne Docker sind die entsprechenden Systemschriften separat zu installieren.
 
 ## Datenschutz und Grenzen
 

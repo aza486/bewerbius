@@ -70,3 +70,16 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 .mail-head label{margin:8px 0 4px}
 .application-mail textarea{line-height:1.55;resize:vertical}
 .application-mail [role=status]:not(:empty){margin-top:5px}
+
+/* Local font manager */
+#fontsDialog{width:min(720px,94vw);max-height:88vh;overflow:hidden;padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px}
+#fontsDialog[open]{display:flex;flex-direction:column}
+#fontsDialog::backdrop{background:#000b;backdrop-filter:blur(3px)}
+.font-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px;border-bottom:1px solid var(--line)}
+.font-body{overflow:auto;padding:16px;min-height:0}
+.font-body .upload{margin:8px 0}
+#fontsCount{margin:16px 0 6px}
+.font-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.font-row button{font-size:11px;padding:5px 8px}
+#fontsStatus:not(:empty){white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
+#fontsStatus.error{color:#ffd4b5}#fontsStatus.success{color:var(--success,var(--accent))}

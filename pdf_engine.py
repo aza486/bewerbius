@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 import hashlib, math, re, subprocess, unicodedata
 import pymupdf as pdf
+from font_library import font_key, exact_font
 
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 20
@@ -238,7 +239,7 @@ def choose_font(doc,p,l,text,allow_fallback):
     original=name(l['font'])
     # Prefer the exact embedded font (including usable subsets), with glyph coverage verified.
     for xref,ext,typ,base,res,enc,*_ in p.get_fonts(full=True):
-        if name(base)!=original: continue
+        if font_key(base)!=font_key(original): continue
         try:
             if ext=='n/a':
                 f=pdf.Font(fontname=base); buf=None
@@ -247,7 +248,11 @@ def choose_font(doc,p,l,text,allow_fallback):
             if all(f.has_glyph(ord(c),fallback=False) for c in text if not c.isspace()):
                 return f,buf,False
         except Exception: continue
-    if not allow_fallback: raise PDFError('font_unavailable',f'Schrift {original} oder benötigte Zeichen fehlen. Ersatzschrift explizit erlauben.')
+    # PDF exports often embed only a subset. Use a matching complete local
+    # font before considering a different family or style.
+    local=exact_font(original,text)
+    if local is not None: return local
+    if not allow_fallback: raise PDFError('font_unavailable',f'Schrift {original} oder benötigte Zeichen fehlen. Vollständige TTF/OTF unter Schriftarten hochladen oder Ersatzschrift ausdrücklich erlauben.',font_name=original)
     f=pdf.Font(fontname=fallback_name(l['flags']))
     if not all(f.has_glyph(ord(c),fallback=False) for c in text if not c.isspace()):
         raise PDFError('unsupported_glyph','Ersatzschrift enthält nicht alle Zeichen.')

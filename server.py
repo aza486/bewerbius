@@ -7,6 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from pdf_engine import analyze,render,PDFError,MAX_BYTES
+from font_library import catalogue,save_font,delete_font,FontError,MAX_FONT_BYTES
 
 app=FastAPI(title='Bewerbius – PDF Engine',version='0.4.8')
 DATA=Path(os.environ.get('TEMPLATE_DIR','data/templates'))
@@ -46,6 +47,26 @@ async def upload(request:Request):
         if len(data)>MAX_BYTES: raise HTTPException(413,'Maximal 20 MiB.')
     try: return await run_in_threadpool(save,bytes(data))
     except PDFError as e: raise HTTPException(422,e.problem)
+
+@app.get('/fonts')
+def fonts():
+    return JSONResponse(catalogue(),headers={'Cache-Control':'no-store'})
+
+@app.post('/fonts')
+async def upload_font(request:Request):
+    if request.headers.get('content-type','').split(';')[0].strip().lower()!='application/octet-stream':
+        raise HTTPException(415,'Bitte eine TTF/OTF-Datei als Binärdaten senden.')
+    data=bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data)>MAX_FONT_BYTES: raise HTTPException(413,'Maximal 12 MiB je Schriftdatei.')
+    try: return await run_in_threadpool(save_font,bytes(data))
+    except FontError as e: raise HTTPException(422,dict(code='invalid_font',message=str(e))) from e
+
+@app.delete('/fonts/{digest}')
+def remove_font(digest:str):
+    if not delete_font(digest): raise HTTPException(404,'Hochgeladene Schrift nicht gefunden.')
+    return {'ok':True}
 
 @app.get('/templates/{tid}')
 def get_template(tid:str):
@@ -98,7 +119,7 @@ async def diagnostics(request,call_next):
             LOG.error('bewerbius trace=%s unexpected=%s',trace,type(exc).__name__)
             response=JSONResponse({'detail':{'code':'internal_error','message':'Interner Fehler. Bitte Server-Logs prüfen.'}},status_code=500)
         response.headers['X-Bewerbius-Request-ID']=trace
-        if request.url.path.startswith(('/applications','/editor','/profiles','/analyze','/render','/preflight','/templates')):
+        if request.url.path.startswith(('/applications','/editor','/profiles','/analyze','/render','/preflight','/templates','/fonts')):
             LOG.info('bewerbius trace=%s method=%s route=%s status=%s duration_ms=%d',trace,request.method,getattr(request.scope.get('route'),'path','unknown'),response.status_code,int((time.monotonic()-started)*1000))
         return response
     finally: TRACE.reset(token)
