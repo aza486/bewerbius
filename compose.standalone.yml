@@ -1,0 +1,53 @@
+# Standalone development stack. Use an explicit Compose project name and env file.
+# No external networks or volumes: existing n8n installations are not touched.
+services:
+  pdf-engine:
+    build: .
+    restart: unless-stopped
+    environment:
+      BEWERBIUS_N8N_URL: http://n8n:5678/webhook/bewerbius-v1
+      BEWERBIUS_WEBHOOK_TOKEN: ${BEWERBIUS_WEBHOOK_TOKEN:?Generate a dedicated webhook token first}
+    ports:
+      - "127.0.0.1:${BEWERBIUS_PORT:-18084}:8020"
+    volumes:
+      - templates:/app/data
+    depends_on:
+      - n8n
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  n8n:
+    # Development compatibility baseline; review version before public release.
+    image: n8nio/n8n:${BEWERBIUS_N8N_VERSION:-2.25.7}
+    restart: unless-stopped
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Generate a dedicated encryption key first}
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_HOST: localhost
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://localhost:${BEWERBIUS_N8N_PORT:-15678}/
+      N8N_EDITOR_BASE_URL: http://localhost:${BEWERBIUS_N8N_PORT:-15678}/
+      GENERIC_TIMEZONE: ${BEWERBIUS_TIMEZONE:-Europe/Berlin}
+      TZ: ${BEWERBIUS_TIMEZONE:-Europe/Berlin}
+      EXECUTIONS_DATA_SAVE_ON_ERROR: "none"
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: "none"
+      EXECUTIONS_DATA_SAVE_ON_PROGRESS: "false"
+      EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: "false"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${BEWERBIUS_N8N_PORT:-15678}:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/opt/bewerbius/workflows:ro
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  templates:
+  n8n_data:
