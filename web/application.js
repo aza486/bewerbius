@@ -6,6 +6,8 @@
   const status=(s='',kind='')=>{el('applicationStatus').textContent=s;el('applicationStatus').className=kind};
   const select=el('applicationTemplate');
   const feedback=(msg='',kind='')=>{el('applicationFeedback').textContent=msg;el('applicationFeedback').className=kind};
+  const complete=()=>result?.layout_complete!==false;
+  const resultStatus=r=>r.layout_complete===false?'Entwurf erstellt. Bitte offene Layoutprobleme im Editor beheben.':'Anschreiben erstellt. Bitte Inhalte kontrollieren und PDF herunterladen.';
   const showError=e=>{status(e.message,'error');feedback(e.message,'error')};
   const pending=()=>dirty?'Die Vorlage hat ungespeicherte Änderungen. Bitte unter Vorlagen speichern.':window.bewerbiusProfilePending?.()?'Das Profil hat ungespeicherte Änderungen oder wird noch verarbeitet. Bitte unter Mein Profil speichern.':'';
   el('applicationForm').addEventListener('invalid',e=>showError(Error('Bitte Pflichtfelder prüfen: '+e.target.validationMessage)),true);
@@ -43,16 +45,16 @@
     }catch(e){showError(e);el('applicationSubmit').disabled=true;}}
   el('navGenerate').onclick=open;select.onchange=describe;
   function clear(){result=null;clearEmail();el('applicationReview').disabled=true;el('applicationDownload').disabled=true;el('applicationResult').replaceChildren(make('p','Noch kein Anschreiben erstellt.','muted'));}
-  function addressPending(r){const root=el('applicationResult');root.replaceChildren(make('h2','Anschrift ergänzen'),make('p',r.company),make('p',r.message,'warning'));const input=make('textarea');input.rows=2;input.maxLength=401;input.placeholder='Musterstraße 1\n01234 Musterstadt';input.value=el('applicationAddress').value;const btn=make('button','Anschrift übernehmen und PDF erstellen','primary');btn.type='button';root.append(input,btn);status('Anschrift fehlt. Bitte im Ergebnis ergänzen.','warning');feedback('Anschrift fehlt. Die KI-Texte wurden bereits erstellt.','warning');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;el('applicationSubmit').disabled=true;try{const out=await(await api('/applications/complete-address',json('POST',{draft_id:r.draft_id,company_address:input.value.trim()}))).json();show(out);openReview();status('Anschreiben erstellt.','success');feedback('Anschreiben erstellt.','success');}catch(e){showError(e);}finally{busy=false;btn.disabled=false;el('applicationSubmit').disabled=!ready;}};}
-  function show(r){if(r.address_required){addressPending(r);return;}const root=el('applicationResult');root.replaceChildren();root.append(make('h2',r.company||'Anschreiben'),make('p',`Layoutprüfung bestanden · ${r.repair_attempts} automatische Absatzkorrektur(en)`,'muted small'));
+  function addressPending(r){const root=el('applicationResult');root.replaceChildren(make('h2','Anschrift ergänzen'),make('p',r.company),make('p',r.message,'warning'));const input=make('textarea');input.rows=2;input.maxLength=401;input.placeholder='Musterstraße 1\n01234 Musterstadt';input.value=el('applicationAddress').value;const btn=make('button','Anschrift übernehmen und PDF erstellen','primary');btn.type='button';root.append(input,btn);status('Anschrift fehlt. Bitte im Ergebnis ergänzen.','warning');feedback('Anschrift fehlt. Die KI-Texte wurden bereits erstellt.','warning');btn.onclick=async()=>{if(busy)return;busy=true;btn.disabled=true;el('applicationSubmit').disabled=true;try{const out=await(await api('/applications/complete-address',json('POST',{draft_id:r.draft_id,company_address:input.value.trim()}))).json();show(out);openReview();status(resultStatus(out),out.layout_complete===false?'warning':'success');feedback(resultStatus(out),out.layout_complete===false?'warning':'success');}catch(e){showError(e);}finally{busy=false;btn.disabled=false;el('applicationSubmit').disabled=!ready;}};}
+  function show(r){if(r.address_required){addressPending(r);return;}const root=el('applicationResult');root.replaceChildren();root.append(make('h2',r.company||'Anschreiben'),make('p',r.layout_complete===false?`${r.layout_issues.length} offene Layoutprobleme · Entwurf, noch nicht versandfertig`:`Layoutprüfung bestanden · ${r.repair_attempts} automatische Absatzkorrektur(en)`,'muted small'));
     for(const w of r.warnings)root.append(make('p',w,'warning'));
     if(r.sources.length){root.append(make('h2','Recherchierte Quellen'));for(const s of r.sources){const a=make('a',s);a.href=s;a.target='_blank';a.rel='noopener noreferrer';const p=make('p');p.append(a);root.append(p);}}
     root.append(make('h2','Bearbeitete Textbereiche'));
     for(const item of r.replacements){const box=make('div',undefined,'profile-record');box.append(make('strong',`${item.label} · ${modes[item.mode]}`),make('p',item.text,'application-text'));root.append(box);}
-    updateEmail(r.email);result=r;el('applicationDownload').disabled=!filenameValid();el('applicationReview').disabled=!r.result_id;}
+    updateEmail(r.email);result=r;el('applicationDownload').disabled=!complete()||!filenameValid();el('applicationReview').disabled=!r.result_id;}
   el('applicationForm').onsubmit=async e=>{e.preventDefault();if(busy)return;if(pending()){showError(Error(pending()));return;}if(!ready){showError(Error('Bitte zuerst die Voraussetzungen prüfen und speichern.'));return;}busy=true;feedback('Auftrag wird verarbeitet …');clear();const btn=el('applicationSubmit');btn.disabled=true;btn.textContent='Erstelle Anschreiben …';status('n8n recherchiert und schreibt. Die PDF wird anschließend lokal geprüft. Bitte dieses Browserfenster geöffnet lassen.');
     const v=id=>el(id).value.trim();const payload={template_id:select.value,job:v('applicationJob'),url:v('applicationUrl'),company:v('applicationCompany'),contact:v('applicationContact'),job_title:v('applicationTitle'),salutation:v('applicationGreeting'),company_address:v('applicationAddress'),notes:v('applicationNotes'),consent:el('applicationConsent').checked};
-    try{const r=await(await api('/applications/generate',json('POST',payload))).json();show(r);if(!r.address_required){openReview();status('Anschreiben erstellt. Bitte Inhalte kontrollieren und PDF herunterladen.','success');feedback('Anschreiben erstellt.','success');}}
+    try{const r=await(await api('/applications/generate',json('POST',payload))).json();show(r);if(!r.address_required){openReview();status(resultStatus(r),r.layout_complete===false?'warning':'success');feedback(resultStatus(r),r.layout_complete===false?'warning':'success');}}
     catch(e){showError(e);}finally{busy=false;btn.disabled=!ready;btn.textContent='Anschreiben erstellen';}};
 
   const defaultFilename='Bewerbius-Anschreiben';
@@ -74,7 +76,7 @@
   }
   function filenameValid(){return normalizeFilename(filename)!==null}
   function filenameControls(){
-    el('applicationDownload').disabled=!result||!filenameValid();
+    el('applicationDownload').disabled=!result||!complete()||!filenameValid();
     if(dialog.open)reviewControls();
   }
   function setFilename(value,finalize=false){
@@ -98,7 +100,7 @@
     }
     filenameHint(storageAvailable?'Wird in diesem Browser gespeichert.':'Browserspeicher nicht verfügbar; nur diese Sitzung.');
   }
-  function downloadResult(){if(!result||reviewBusy||!filenameValid())return;setFilename(filename,true);const raw=atob(result.pdf_base64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);download(new Blob([bytes],{type:'application/pdf'}),normalizeFilename(filename)+'.pdf');}
+  function downloadResult(){if(!result||!complete()||reviewBusy||!filenameValid())return;setFilename(filename,true);const raw=atob(result.pdf_base64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);download(new Blob([bytes],{type:'application/pdf'}),normalizeFilename(filename)+'.pdf');}
   el('applicationDownload').onclick=downloadResult;
   const dialog=el('reviewDialog');
   let mailGenerated=null;
@@ -166,12 +168,13 @@
   function reviewStatus(message='',kind=''){el('reviewStatus').textContent=message;el('reviewStatus').className=kind}
   function reviewControls(){
     el('reviewApply').disabled=reviewBusy||!reviewDirty();
-    el('reviewDownload').disabled=reviewBusy||reviewDirty()||!filenameValid();
+    el('reviewDownload').disabled=reviewBusy||reviewDirty()||!complete()||!filenameValid();
     el('reviewFilename').disabled=reviewBusy;
     el('reviewClose').disabled=reviewBusy;
     el('reviewPrev').disabled=reviewBusy||reviewPage<=1;
     el('reviewNext').disabled=reviewBusy||reviewPage>=result.page_count;
     for(const input of reviewInputs.values())input.disabled=reviewBusy;
+    for(const btn of el('reviewFields').querySelectorAll('[data-regenerate]'))btn.disabled=reviewBusy||reviewDirty();
     el('reviewPage').textContent=reviewPage+' / '+result.page_count;
   }
   async function reviewPreview(){
@@ -182,16 +185,25 @@
       const response=await api('/applications/result/'+result.result_id+'/pages/'+reviewPage+'.png?revision='+result.revision);
       const blob=await response.blob();
       if(seq!==reviewImageSeq||!dialog.open)return;
-      reviewImageURL=URL.createObjectURL(blob);el('reviewImage').src=reviewImageURL;el('reviewImage').hidden=false;
+      reviewImageURL=URL.createObjectURL(blob);el('reviewImage').src=reviewImageURL;el('reviewImage').hidden=false;reviewOverflow();
     }catch(e){if(seq===reviewImageSeq&&dialog.open)reviewStatus(e.message,'error')}
+  }
+  function reviewOverflow(){
+    const root=el('reviewOverflow');root.replaceChildren();
+    const issues=(result.layout_issues||[]).filter(x=>result.replacements.find(r=>r.block_id===x.block_id)?.page===reviewPage);
+    root.hidden=!issues.length;
+    for(const x of issues){const item=result.replacements.find(r=>r.block_id===x.block_id);const box=make('div',undefined,'review-overflow-item');box.append(make('strong',`${item.label} · Soll ${x.target_lines} / Ist ${x.actual_lines??'nicht umbrochen'} Zeilen`),make('p',x.overflow_text||'Absatz zu kurz oder nicht vollständig darstellbar.','review-overhang-text'));root.append(box)}
   }
   function reviewFields(){
     const list=el('reviewFields');list.replaceChildren();reviewInputs=new Map();
-    for(const item of result.replacements){
-      const section=make('div',undefined,'review-field');
+    const issues=new Map((result.layout_issues||[]).map(x=>[x.block_id,x]));
+    el('reviewDraftBanner').hidden=complete();
+    for(const item of [...result.replacements].sort((a,b)=>Number(issues.has(b.block_id))-Number(issues.has(a.block_id)))){
+      const issue=issues.get(item.block_id);
+      const section=make('div',undefined,'review-field'+(issue?' layout-issue':''));
       const id='review-'+item.block_id;
       const label=make('label',item.label+' · '+modes[item.mode]);label.htmlFor=id;
-      const meta=make('p','Seite '+item.page+' · '+item.block_id+' · '+item.target_lines+' Zeilen','muted small');
+      const meta=make('p','Seite '+item.page+' · '+item.block_id+' · '+(issue?`Soll ${issue.target_lines} / Ist ${issue.actual_lines??'unbekannt'} Zeilen`:item.target_lines+' Zeilen'),issue?'layout-issue-meta':'muted small');
       const input=make('textarea');input.id=id;input.rows=Math.max(2,Math.min(8,item.target_lines+1));input.maxLength=20000;
       input.value=reviewText.has(item.block_id)?reviewText.get(item.block_id):item.text;
       input.addEventListener('focus',()=>{if(reviewPage!==item.page&&!reviewBusy){reviewPage=item.page;reviewControls();reviewPreview()}});
@@ -201,12 +213,17 @@
         reviewStatus(reviewDirty()?'Ungespeicherte Textänderungen. Die Vorschau zeigt den letzten geprüften Stand.':'');
         reviewControls();
       });
-      reviewInputs.set(item.block_id,input);section.append(label,meta,input);list.append(section);
+      reviewInputs.set(item.block_id,input);section.append(label,meta,input);
+      if(issue){
+        const retry=make('button','KI: Absatz neu generieren','review-regenerate');retry.type='button';retry.dataset.regenerate=item.block_id;
+        retry.onclick=()=>regenerate(item.block_id);section.append(retry);
+      }
+      list.append(section);
     }
   }
   function openReview(){
     if(!result?.result_id||dialog.open)return;
-    reviewText.clear();reviewPage=1;reviewStatus();reviewFields();reviewControls();dialog.showModal();reviewPreview();
+    reviewText.clear();reviewPage=result.replacements.find(x=>(result.layout_issues||[]).some(i=>i.block_id===x.block_id))?.page||1;reviewStatus();reviewFields();reviewControls();dialog.showModal();reviewPreview();
   }
   function closeReview(){
     if(reviewBusy)return;
@@ -225,10 +242,19 @@
     reviewBusy=true;reviewControls();reviewStatus('Textänderungen werden lokal geprüft …');
     try{
       const out=await(await api('/applications/revise',json('POST',{result_id:result.result_id,revision:result.revision,replacements:Object.fromEntries(reviewText)}))).json();
-      show(out);reviewText.clear();reviewFields();reviewStatus('Änderungen übernommen. PDF und Vorschau sind aktuell.','success');await reviewPreview();
+      show(out);reviewText.clear();reviewFields();reviewStatus(complete()?'Änderungen übernommen. PDF und Vorschau sind aktuell.':'Änderungen übernommen. Noch offene Layoutprobleme bitte korrigieren.',complete()?'success':'warning');await reviewPreview();
     }catch(e){reviewStatus(e.message,'error')}
     finally{reviewBusy=false;reviewControls()}
   };
+  async function regenerate(blockId){
+    if(reviewBusy||reviewDirty())return;
+    if(!confirm('Nur diesen Absatz neu formulieren lassen? Es entstehen weitere API-Kosten.'))return;
+    reviewBusy=true;reviewControls();reviewStatus('KI erstellt neue Varianten nur für diesen Absatz …');
+    try{
+      const out=await(await api('/applications/regenerate-block',json('POST',{result_id:result.result_id,revision:result.revision,block_id:blockId}))).json();
+      show(out);reviewFields();reviewStatus(out.layout_issues.some(x=>x.block_id===blockId)?'Neue Varianten geprüft. Dieser Absatz passt noch nicht exakt. Du kannst ihn manuell bearbeiten oder erneut versuchen.':'Absatz passt. Die übrigen Texte wurden beibehalten.',out.layout_issues.some(x=>x.block_id===blockId)?'warning':'success');await reviewPreview();
+    }catch(e){reviewStatus(e.message,'error')}finally{reviewBusy=false;reviewControls()}
+  }
   initFilename();
   window.addEventListener('beforeunload',e=>{if(reviewDirty()){e.preventDefault();e.returnValue=''}});
 

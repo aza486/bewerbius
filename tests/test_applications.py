@@ -64,7 +64,15 @@ def test_repair_limit(setup,monkeypatch):
     c,p,_=setup;calls=[]
     def fake(x):
         calls.append(x);return response('Langer Text '*600) if x['action']=='generate' else {'version':1,'action':'repair','blocks':[{'block_id':BID,'text':x['text'][:-30]}]}
-    monkeypatch.setattr(app,'call_n8n',fake);r=generate(c,p);assert r.status_code==422 and r.json()['detail']['code']=='overflow';assert len(calls)==1+app.MAX_REPAIRS_PER_BLOCK
+    monkeypatch.setattr(app,'call_n8n',fake);r=generate(c,p);assert r.status_code==200,r.text[:300]
+    out=r.json();assert not out['layout_complete'] and out['pdf_base64'] is None
+    issue=out['layout_issues'][0];assert issue['block_id']==BID and issue['code']=='overflow' and issue['overflow_text']
+    assert len(calls)==1+app.MAX_REPAIRS_PER_BLOCK
+    assert c.get('/applications/result/'+out['result_id']+'/pages/1.png').status_code==200
+    repaired=c.post('/applications/revise',json={'result_id':out['result_id'],'revision':0,'replacements':{BID:TEXT}})
+    assert repaired.status_code==200,repaired.text[:300]
+    assert repaired.json()['layout_complete'] and repaired.json()['pdf_base64']
+    assert len(calls)==1+app.MAX_REPAIRS_PER_BLOCK
 
 def test_preconditions(setup,monkeypatch):
     c,p,cfg=setup
@@ -246,7 +254,8 @@ def test_underflow_is_not_silently_rendered(setup,monkeypatch):
         if payload['action']=='generate': return response('Ich arbeite.')
         return {'version':1,'action':'repair','blocks':[{'block_id':BID,'text':'Ich arbeite.'}]}
     monkeypatch.setattr(app,'call_n8n',fake)
-    r=generate(c,p);assert r.status_code==422 and r.json()['detail']['code']=='underflow'
+    r=generate(c,p);assert r.status_code==200,r.text[:300]
+    assert not r.json()['layout_complete'] and r.json()['layout_issues'][0]['code']=='underflow'
 
 
 def test_retry_unchanged_then_success(setup,monkeypatch):
@@ -475,3 +484,22 @@ def test_generated_title_normalizes_nonbreaking_hyphen(setup):
     req=app.Application.model_validate(p)
     result=app.field_values(req,EXAMPLE,RESEARCH,'Full\u2011Stack Developer')
     assert result['job_title']=='Bewerbung als Full-Stack Developer'
+
+
+def test_regenerate_only_unresolved_block(setup,monkeypatch):
+    c,p,_=setup;calls=[]
+    def fake(payload):
+        calls.append(payload)
+        if payload['action']=='generate': return response('Langer Text '*200)
+        return {'version':1,'action':'repair','blocks':[{'block_id':BID,'text':TEXT if payload.get('regenerate') else 'Langer Text '*200}]}
+    monkeypatch.setattr(app,'call_n8n',fake)
+    res=generate(c,p);assert res.status_code==200,res.text[:300]
+    out=res.json();assert not out['layout_complete']
+    url='/applications/regenerate-block'
+    req={'result_id':out['result_id'],'revision':0,'block_id':BID}
+    assert c.post(url,json={**req,'block_id':'p1-b009'}).status_code==422
+    fixed=c.post(url,json=req);assert fixed.status_code==200,fixed.text[:300]
+    v=fixed.json();assert v['layout_complete'] and v['pdf_base64'] and v['revision']==1
+    assert calls[-1]['regenerate'] and calls[-1]['block_id']==BID and calls[-1]['context']['job']==p['job']
+    assert {x['block_id']:x['text'] for x in v['replacements'] if x['block_id']!=BID}=={x['block_id']:x['text'] for x in out['replacements'] if x['block_id']!=BID}
+    assert c.post(url,json=req).status_code==409

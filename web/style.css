@@ -83,3 +83,12 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 .font-row button{font-size:11px;padding:5px 8px}
 #fontsStatus:not(:empty){white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
 #fontsStatus.error{color:#ffd4b5}#fontsStatus.success{color:var(--success,var(--accent))}
+
+/* Unresolved AI paragraph drafts: no overlap with protected PDF content. */
+.review-overflow{background:#352127;border:1px solid #b96868;border-radius:8px;color:#ffd2d2;margin:12px 0;padding:12px;overflow-wrap:anywhere}
+.review-overflow::before{content:"Textüberhang · nicht Teil der versandfertigen PDF";font-size:12px;font-weight:650;display:block;margin-bottom:8px}
+.review-overflow-item+.review-overflow-item{margin-top:12px;padding-top:12px;border-top:1px solid #78494e}
+.review-overhang-text{white-space:pre-wrap;margin-top:6px}
+.review-field.layout-issue{border-color:#b96868;background:#352127}
+.layout-issue-meta{font-size:12px;color:#ffb5b5;font-weight:600}
+.review-regenerate{margin-top:8px;white-space:normal}

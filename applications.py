@@ -31,7 +31,7 @@ RESULT_TTL=3600
 MAX_REVISION_REQUEST=1024*1024
 LOG=logging.getLogger('uvicorn.error')
 TRACE=ContextVar('bewerbius_trace',default='-')
-STAGES={'Auftrag validieren','Recherche-Eingabe','Eingabe und Rechercheauftrag','02 · Recherche-Agent + Websuche','Recherche auswerten + Quellen sichern','PLZ-Nachrecherche vorbereiten','02b · PLZ-Nachrecherche (Websuche)','PLZ-Nachrecherche auswerten','Firmendaten finalisieren','Dynamischen Schreibauftrag vorbereiten','OpenAI · Anschreiben schreiben und prüfen','Generierung validieren','Gezielte Layout-Kürzung vorbereiten','OpenAI · Betroffenen Absatz kürzen','Kürzung validieren'}
+STAGES={'Auftrag validieren','Recherche-Eingabe','Eingabe und Rechercheauftrag','02 · Recherche-Agent + Websuche','Recherche auswerten + Quellen sichern','PLZ-Nachrecherche vorbereiten','02b · PLZ-Nachrecherche (Websuche)','PLZ-Nachrecherche auswerten','Firmendaten finalisieren','Dynamischen Schreibauftrag vorbereiten','OpenAI · Anschreiben schreiben und prüfen','Generierung validieren','Gezielte Layout-Kürzung vorbereiten','OpenAI · Betroffenen Absatz kürzen','Kürzung validieren','Inhaltliche Qualitätsprüfung vorbereiten','OpenAI · Inhalt unabhängig prüfen','Qualitätsprüfung validieren'}
 def event(stage,**fields):
     LOG.info('bewerbius trace=%s stage=%s %s',TRACE.get(),stage,' '.join(f'{k}={v}' for k,v in fields.items()))
 def workflow_error(result):
@@ -381,11 +381,11 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     def edits():
         return [block_edit(r) for r in active if replacements[r.block_id]!=idx[r.block_id][1]['text']]
     # Only the affected AI block can be revised. Never change fixed fields/manual text.
-    attempts=0; per_block={}; history={}
+    attempts=0; per_block={}; history={}; draft_blocks=set()
     while True:
         event('layout_start',attempt=attempts+1)
         try:
-            pdf,report=render(data,edits(),cfg.splits); break
+            pdf,report=render(data,edits(),cfg.splits,draft_blocks=draft_blocks); break
         except PDFError as exc:
             problem=exc.problem; bid=problem.get('block_id')
             event('layout_failed',code=problem.get('code'),block=bid,actual_lines=problem.get('actual_lines','-'),target_lines=problem.get('target_lines','-'))
@@ -394,7 +394,10 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             if problem.get('code') not in ('overflow','underflow') or bid not in ai:
                 raise HTTPException(422,problem)
             if per_block.get(bid,0)>=MAX_REPAIRS_PER_BLOCK or attempts>=MAX_REPAIRS_TOTAL:
-                raise HTTPException(422,{**problem,'message':'KI-Absatz konnte nach den erlaubten Korrekturversuchen nicht an die Originalzeilen angepasst werden.','repair_attempts':per_block.get(bid,0),'total_repair_attempts':attempts})
+                if bid in draft_blocks: raise HTTPException(422,problem)
+                draft_blocks.add(bid)
+                event('paragraph_draft',block=bid,target_lines=problem.get('target_lines'),actual_lines=problem.get('actual_lines'))
+                continue
             old=replacements[bid]
             target,maximum=length_budget(idx[bid][1])
             lines=idx[bid][1]['line_count']; actual=problem.get('actual_lines'); count=text_length(old)
@@ -442,19 +445,21 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
         if bid in ai:
             target=idx[bid][1]['line_count']
             event('paragraph_fit',block=bid,target_lines=target,actual_lines=entry['lines'])
+            if entry.get('layout_issue'): continue
             if entry['lines']!=target:
                 fail('output_line_count_mismatch','KI-Absatz entspricht nicht der Originalzeilenzahl.',block_id=bid,target_lines=target,actual_lines=entry['lines'])
         else:
             event('field_layout',block=bid,mode=next(r.mode for r in active if r.block_id==bid),original_lines=idx[bid][1]['line_count'],actual_lines=entry['lines'])
-    event('layout_ok',repairs=attempts)
+    event('layout_draft' if draft_blocks else 'layout_ok',repairs=attempts)
     if len(pdf)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
     sources=research.get('sources',[])
     sources=[s for s in sources if isinstance(s,str) and s.startswith('https://') and len(s)<=2000 and not invalid_chars(s)][:4] if isinstance(sources,list) else []
-    result=dict(ok=True,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
+    result=dict(ok=True,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=idx[r.block_id][1]['line_count'] if r.block_id in ai else next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
     mail_fields={k:fields[k] for k in ('job_title','salutation','company_name','applicant_name')}
+    set_layout_status(result)
     result['email']=result_email(mail_fields,language)
     draft_id=uuid4().hex
-    draft=dict(mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
+    draft=dict(context=dict(job=req.job.strip(),notes=req.notes,profile={k:v for k,v in profile.items() if k!='personal_information'},research={k:research.get(k) for k in ('company_name','facts','sources') if k in research} if not req.company or research_value(research,'company_name').casefold()==req.company.casefold() else {'company_name':fields['company_name'],'facts':[],'sources':[]}),mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
     RESULTS.clear()
     RESULTS[draft_id]=draft
     return result_response(draft)
@@ -504,10 +509,15 @@ async def complete_address(body:AddressCompletion):
     finally: BUSY.release()
 
 
+def set_layout_status(result):
+    issues=[dict(block_id=x['block_id'],**x['layout_issue']) for x in result['layout'] if x.get('layout_issue')]
+    result['layout_issues']=issues
+    result['layout_complete']=not issues
+
 def result_response(draft):
     with fitz.open(stream=draft['pdf'],filetype='pdf') as doc:
         pages=len(doc)
-    return dict(**draft['result'],result_id=draft['id'],revision=draft['revision'],page_count=pages,pdf_base64=base64.b64encode(draft['pdf']).decode('ascii'))
+    return dict(**draft['result'],result_id=draft['id'],revision=draft['revision'],page_count=pages,pdf_base64=base64.b64encode(draft['pdf']).decode('ascii') if draft['result'].get('layout_complete',True) else None)
 
 def get_result(draft_id):
     draft=RESULTS.get(draft_id)
@@ -548,7 +558,8 @@ def revise_result(req):
             wrap=r.area or b['original_area']
             edit.update(target_lines=b['line_count'],wrap_width=wrap[2]-wrap[0])
         edits.append(edit)
-    try: output,report=render(draft['original'],edits,draft.get('splits'))
+    draft_blocks={x['block_id'] for x in draft['result'].get('layout_issues',[])}
+    try: output,report=render(draft['original'],edits,draft.get('splits'),draft_blocks=draft_blocks)
     except PDFError as exc: raise HTTPException(422,exc.problem)
     new_layout={x['block_id']:x for x in report}
     for bid in rules:
@@ -559,10 +570,13 @@ def revise_result(req):
         new_lines=new['lines'] if new else b['line_count']
         old_size=old['font_size'] if old else round(b['font_size'],3)
         new_size=new['font_size'] if new else round(b['font_size'],3)
+        if bid in draft_blocks:
+            old_lines=new_lines  # an unresolved paragraph may move toward its original target
         if old_lines!=new_lines or abs(old_size-new_size)>.001 or bool(old and old['font_fallback'])!=bool(new and new['font_fallback']) or (old and new and old['font']!=new['font']):
             fail('revision_layout','Text muss in das bestehende Layout passen. Bitte Textlänge anpassen.',block_id=bid,target_lines=old_lines,actual_lines=new_lines)
     if len(output)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
     result={**draft['result'],'layout':report,'replacements':[{**x,'text':current[x['block_id']]} for x in draft['result']['replacements']]}
+    set_layout_status(result)
     companies=[current[bid] for bid,r in rules.items() if r.mode=='field' and r.field=='company_name']
     if len(companies)==1: result['company']=companies[0]
     elif not companies:
@@ -590,6 +604,55 @@ async def revise(request:Request):
     except (ValidationError,ValueError): fail('invalid_request','Ungültige Textkorrektur.')
     if not BUSY.acquire(blocking=False): fail('busy','Eine Bewerbung wird bereits verarbeitet.',409)
     try: result=await run_in_threadpool(revise_result,body)
+    finally: BUSY.release()
+    return JSONResponse(result,headers={'Cache-Control':'no-store'})
+
+class RegenerateBlock(BaseModel):
+    model_config=ConfigDict(extra='forbid',strict=True)
+    result_id:str=Field(pattern=r'^[a-f0-9]{32}$')
+    revision:int=Field(ge=0)
+    block_id:str=Field(pattern=r'^p\d+-b\d+$')
+
+def regenerate_block(req):
+    draft=get_result(req.result_id)
+    if req.revision!=draft['revision']:
+        fail('result_conflict','Ergebnis wurde inzwischen geändert.',409)
+    bid=req.block_id
+    issue=next((x for x in draft['result'].get('layout_issues',[]) if x['block_id']==bid),None)
+    if bid not in draft['ai'] or issue is None:
+        fail('invalid_block','Nur KI-Absätze mit offenem Layoutproblem können hier neu generiert werden.',block_id=bid)
+    r=next(r for r in draft['rules'] if r.block_id==bid)
+    b=draft['idx'][bid][1]
+    texts={x['block_id']:x['text'] for x in draft['result']['replacements']}
+    old=texts[bid]; target,maximum=length_budget(b)
+    actual=issue.get('actual_lines'); count=text_length(old); lines=b['line_count']
+    suggested=max(1,round(count*lines/actual)) if isinstance(actual,int) and actual>0 else target
+    code=issue['code']
+    first=greeting_continuation(draft['idx'],draft['rules'])
+    continuation=bid==first and draft['mail_fields']['salutation'].rstrip().endswith(',')
+    problem={k:v for k,v in issue.items() if k not in ('overflow_text','visible_lines')}
+    problem.update(reason='original_line_count',block_id=bid,target_lines=lines,target_characters=target,suggested_characters=suggested,actual_characters=count,paragraph_position='after_salutation' if continuation else 'independent')
+    context={**draft['context'],**{k:draft['mail_fields'][k] for k in ('company_name','job_title','salutation')},'block':{'mode':r.mode,'label':r.label,'instruction':r.instruction},'other_paragraphs':[{'block_id':x,'text':texts[x]} for x in draft['ai'] if x!=bid]}
+    if len(json.dumps(context,ensure_ascii=False).encode())>220000: context['other_paragraphs']=[]
+    fix=call_n8n(dict(version=1,action='repair',block_id=bid,text=old,problem=problem,language=draft['language'],candidate_count=3,candidate_characters=repair_targets(count,suggested,code),context=context,regenerate=True))
+    if fix.get('version')!=1 or fix.get('action')!='repair': fail('invalid_workflow_result','Ungültige Layout-Korrekturantwort.',502)
+    candidates=fix.get('candidates',[])
+    if not isinstance(candidates,list) or len(candidates)>2: fail('invalid_workflow_result','Ungültige Korrekturvarianten.',502)
+    def normalize(text):
+        text=natural_style(clean_text(text,field=bid),draft['language'])
+        return german_case(text,continuation) if draft['language']=='de' else text
+    variants=[normalize(parse_blocks(fix,{bid})[bid])]+[normalize(x) for x in candidates]
+    wrap=r.area or b['original_area']
+    edit=dict(block_id=bid,text=old,area=r.area or b['area'],min_font_scale=1.0,allow_font_fallback=r.allow_font_fallback,target_lines=lines,wrap_width=wrap[2]-wrap[0])
+    # Never discard the existing text for an objectively worse candidate.
+    revised,_=select_repair(draft['original'],edit,old,[*variants,old],suggested,draft.get('splits'))
+    event('manual_ai_repair',block=bid)
+    return revise_result(Revision(result_id=req.result_id,revision=req.revision,replacements={bid:revised}))
+
+@router.post('/regenerate-block')
+def regenerate(req:RegenerateBlock):
+    if not BUSY.acquire(blocking=False): fail('busy','Eine Bewerbung wird bereits verarbeitet.',409)
+    try: result=regenerate_block(req)
     finally: BUSY.release()
     return JSONResponse(result,headers={'Cache-Control':'no-store'})
 

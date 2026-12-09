@@ -285,7 +285,7 @@ def wrap(text,font,size,width):
         lines.append(row)
     return lines if text else []
 
-def prepare(doc,groups,edits):
+def prepare(doc,groups,edits,draft_blocks=()):
     index={item['id']:(item,ls) for item,ls in groups}; used=set(); plans=[]
     for edit in edits:
         bid=edit['block_id']
@@ -307,7 +307,7 @@ def prepare(doc,groups,edits):
         except PDFError as e: e.problem['block_id']=bid; raise
         original_size=l['size']; min_scale=edit.get('min_font_scale',1.0)
         if not .85<=min_scale<=1: raise PDFError('invalid_scale','Schriftgrößenfaktor muss zwischen 0,85 und 1 liegen.',bid)
-        fit=None; capacity=0; target=edit.get('target_lines'); measured=None; metrics={}
+        fit=None; capacity=0; target=edit.get('target_lines'); measured=None; metrics={}; issue=None
         width=min(area.width,edit.get('wrap_width',area.width))
         if target is not None and (target!=item['line_count'] or width<=0): raise PDFError('invalid_area','Ungültiges Absatzlayout.',bid)
         for i in range(1 if min_scale==1 else 17):
@@ -323,10 +323,16 @@ def prepare(doc,groups,edits):
                 measured=len(rows)
                 metrics=dict(wrap_width=round(width,3),line_widths=[round(f.text_length(row,fontsize=size),3) for row in rows])
                 if measured<=capacity and (target is None or measured==target): fit=(rows,size,step,base); break
-                if target is not None and measured<target and measured<=capacity:
+                if target is not None and measured<target and measured<=capacity and bid not in draft_blocks:
                     raise PDFError('underflow','KI-Absatz hat weniger Zeilen als das Original.',bid,actual_lines=measured,target_lines=target,max_lines=target,estimated_characters=item['original_estimated_characters'],reason='original_line_count',**metrics)
+        if fit is None and target is not None and bid in draft_blocks:
+            # Preview only: retain all text in the application draft, never
+            # draw beyond the original line budget or the safe rectangle.
+            visible=rows[:min(capacity,target)] if rows is not None else []
+            issue=dict(code='underflow' if measured is not None and measured<target and measured<=capacity else 'overflow',target_lines=target,actual_lines=measured,visible_lines=len(visible),overflow_text='\n'.join(rows[len(visible):]) if rows is not None else text,**metrics)
+            fit=(visible,size,step,base)
         if fit is None: raise PDFError('overflow','Text passt nicht in den ursprünglichen Absatz.' if target is not None else 'Text passt nicht in den gewählten Bereich.',bid,max_lines=min(capacity,target) if target is not None else capacity,estimated_characters=item['original_estimated_characters'] if target is not None else item['estimated_characters'],**({'target_lines':target,'actual_lines':measured,'reason':'original_line_count',**metrics} if target is not None else {}))
-        plans.append(dict(item=item,lines=ls,text=text,area=area,font=f,buf=buf,fallback=fallback,fit=fit,target_lines=target))
+        plans.append(dict(item=item,lines=ls,text=text,area=area,font=f,buf=buf,fallback=fallback,fit=fit,target_lines=target if issue is None else None,issue=issue))
     for i,a in enumerate(plans):
         for b in plans[:i]:
             if a['item']['page']==b['item']['page'] and areas_conflict(a['area'],a['item'],b['area'],b['item']):
@@ -347,9 +353,9 @@ def measure_candidates(data,edit,texts,splits=None):
                 results.append(dict(ok=False,**exc.problem))
     return results
 
-def render(data,edits,splits=None):
+def render(data,edits,splits=None,*,draft_blocks=()):
     with open_pdf(data) as doc:
-        _,groups=discover(doc,splits); crosscheck(data,doc); plans=prepare(doc,groups,edits)
+        _,groups=discover(doc,splits); crosscheck(data,doc); plans=prepare(doc,groups,edits,draft_blocks)
         report=[]; expected_pages={}
         for p in doc:
             pp=[a for a in plans if a['item']['page']==p.number+1]
@@ -386,7 +392,7 @@ def render(data,edits,splits=None):
                     for j,row in enumerate(rows):
                         if row: p.insert_text((a['area'].x0,base+j*step),row,fontname=fname,fontsize=size,color=rgb,fill_opacity=a['item']['opacity'])
                 except Exception as e: raise PDFError('font_render_failed','Schrift konnte nicht geschrieben werden.',a['item']['id']) from e
-                report.append(dict(block_id=a['item']['id'],lines=len(rows),font_size=round(size,3),font=a['font'].name,font_fallback=a['fallback']))
+                report.append(dict(block_id=a['item']['id'],lines=len(rows),font_size=round(size,3),font=a['font'].name,font_fallback=a['fallback'],**({'layout_issue':a['issue']} if a['issue'] is not None else {})))
             expected_pages[p.number]=(expected,Counter(c for a in pp for row in a['fit'][0] for c in row if c.strip()),[a for a in pp if a['target_lines'] is not None])
         if not plans: return data,report
         result=doc.tobytes(garbage=4,deflate=True)
