@@ -49,8 +49,8 @@ async def upload(request:Request):
 
 @app.get('/templates/{tid}')
 def get_template(tid:str):
-    try: return analyze(get_data(tid))
-    except PDFError as e: raise HTTPException(422,e.problem)
+    from editor import info
+    return info(tid)
 
 @app.get('/templates/{tid}/pdf')
 def get_original(tid:str): return Response(get_data(tid),media_type='application/pdf',headers={'Cache-Control':'no-store'})
@@ -62,7 +62,10 @@ def delete_template(tid:str):
     (DATA/(tid+'.json')).unlink(missing_ok=True)
     return {'ok':True}
 
-def do_render(req): return render(get_data(req.template_id),[e.model_dump(exclude_none=True) for e in req.edits])
+def do_render(req):
+    from editor import Configuration, read_config
+    c=Configuration.model_validate(read_config(req.template_id))
+    return render(get_data(req.template_id),[e.model_dump(exclude_none=True) for e in req.edits],c.splits)
 @app.post('/preflight')
 def preflight(req:RenderRequest):
     try:

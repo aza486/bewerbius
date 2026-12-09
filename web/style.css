@@ -14,3 +14,59 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 .requirements{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px 16px;margin-bottom:16px}.requirements p{margin-top:4px}.requirement-grid{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}.requirement-grid span{font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:5px}.requirement-grid .complete{color:var(--success);border-color:#426856}.requirement-grid .missing{color:#ffd0a2;border-color:#805b42}#applicationRequirements{margin:0}.application-form .requirements{padding:10px}
 
 .release-brand{display:flex;align-items:center;gap:14px}.developer-logo{display:block;width:32px;height:25px;object-fit:contain;flex:none}
+
+/* Direct assignment in the PDF editor. Same colors as the existing block modes. */
+.quick-assignment{padding:12px 15px;border-bottom:1px solid var(--line);display:grid;gap:8px}
+.quick-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.quick-cancel{font-size:11px;padding:4px 8px}
+.quick-caption{display:block;color:var(--muted);font-size:11px;font-weight:600;margin-bottom:4px}
+.quick-tools{display:flex;flex-wrap:wrap;gap:5px}
+.quick-tool{font-size:12px;line-height:1.4;padding:5px 8px;cursor:grab;border-color:color-mix(in srgb,var(--mode) 60%,var(--line));background:color-mix(in srgb,var(--mode) 10%,var(--panel));color:var(--ink);gap:6px;white-space:normal;text-align:left}
+.quick-tool::before{content:'⠿';color:var(--mode);font-size:13px}
+.quick-tool:active{cursor:grabbing}
+.quick-tool:hover,.quick-tool[aria-pressed=true]{background:color-mix(in srgb,var(--mode) 24%,var(--panel));border-color:var(--mode)}
+.quick-tool[aria-pressed=true]{outline:2px solid var(--mode);outline-offset:1px}
+.quick-armed .region,.quick-armed .block{cursor:crosshair}
+.region.quick-drop,.block.quick-drop{outline:2px solid var(--success);outline-offset:1px;background:color-mix(in srgb,var(--success) 30%,transparent);z-index:4}
+.region.quick-forbidden,.block.quick-forbidden{outline:2px solid #ff826f;cursor:not-allowed}
+#quickHint{min-height:2.8em;overflow-wrap:anywhere}
+@media(max-width:650px){.quick-tool{min-height:36px}.quick-assignment{padding:10px}}
+
+/* Result-only editor: local PDF preview and text inputs, no layout controls. */
+#reviewDialog{width:min(1400px,96vw);max-width:96vw;height:min(920px,94vh);max-height:94vh;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);overflow:hidden}
+#reviewDialog[open]{display:flex;flex-direction:column}
+#reviewDialog::backdrop{background:#000b;backdrop-filter:blur(3px)}
+.review-head,.review-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;flex-wrap:wrap}
+.review-head{border-bottom:1px solid var(--line)}.review-footer{border-top:1px solid var(--line)}
+.review-columns{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);flex:1;min-height:0}
+.review-preview{display:flex;flex-direction:column;min-height:0;background:#101012;border-right:1px solid var(--line)}
+.review-pages{display:flex;align-items:center;justify-content:center;gap:12px;padding:8px}
+.review-paper{flex:1;min-height:0;overflow:auto;padding:12px}.review-paper img{display:block;width:100%;height:auto;max-width:800px;margin:auto;background:#fff}
+.review-inspector{min-width:0;overflow:auto;padding:14px}
+.review-field{border:1px solid var(--line);border-radius:7px;padding:10px;margin-top:10px}
+.review-field.changed{border-color:var(--accent-text)}.review-field label{margin:0 0 3px}.review-field textarea{margin-top:7px;line-height:1.55}
+#reviewStatus:not(:empty){padding:9px 18px;border-top:1px solid var(--line);max-height:18vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#reviewStatus.error{color:#ffd4b5;background:#382b23}#reviewStatus.success{color:var(--success)}
+@media(max-width:750px){.review-columns{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.review-preview{border-right:0;border-bottom:1px solid var(--line)}.review-head,.review-footer{padding:9px}.review-footer .actions{width:100%;justify-content:flex-end}}
+
+/* Shared download filename preference. */
+.download-name-box{border-bottom:1px solid var(--line);padding-top:8px;padding-bottom:12px}
+.filename-input{display:flex;align-items:center;gap:8px;min-width:0}
+.filename-input input{flex:1;min-width:0}
+.filename-input>span{font-size:12px;color:var(--muted);flex:none}
+.review-filename{flex:1;min-width:min(100%,240px);max-width:440px}
+.review-filename label,.download-name-box label{margin-top:0}
+.review-filename p,.download-name-box p{margin-top:4px;overflow-wrap:anywhere}
+.filename-error{color:#ffd4b5!important}
+.filename-input input[aria-invalid=true]{border-color:#ff826f}
+
+.split-controls{border:1px solid var(--line);border-radius:7px;padding:10px;margin:12px 0;background:#141418}
+.split-controls h3{font-size:13px;margin:0 0 4px}.split-controls .actions{margin:8px 0}.split-controls button{white-space:normal;text-align:left;font-size:12px}
+
+.application-mail{padding:14px;border:1px solid var(--line);border-radius:8px;margin:12px 0;background:#141418}
+.profile-panel>.application-mail{margin:12px}
+.mail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mail-head button{font-size:11px;padding:4px 8px}
+.mail-head label{margin:8px 0 4px}
+.application-mail textarea{line-height:1.55;resize:vertical}
+.application-mail [role=status]:not(:empty){margin-top:5px}

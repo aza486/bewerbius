@@ -1,10 +1,12 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const modes={locked:'Gesperrt',manual:'Manuell',field:'Dynamisches Feld',adapt:'KI-Anpassung',generate:'KI-Neugenerierung'};
-const types={cover_letter:'Anschreiben',resume:'Lebenslauf',other:'Sonstiges'};
-const fields={company_name:'Unternehmen',company_address:'Anschrift',company_street:'Straße / Hausnummer (Altbestand)',company_postal_city:'PLZ / Ort (Altbestand)',job_title:'Stellenbezeichnung',salutation:'Anrede',date:'Datum',applicant_name:'Name',applicant_email:'E-Mail',applicant_phone:'Telefon',applicant_address:'Adresse'};
+const types={cover_letter:'Anschreiben',resume:'Lebenslauf'};
+const fields={company_name:'Unternehmen',company_address:'Anschrift',company_recipient:'Unternehmen + Anschrift',company_street:'Straße / Hausnummer (Altbestand)',company_postal_city:'PLZ / Ort (Altbestand)',job_title:'Stellenbezeichnung',salutation:'Anrede',date:'Datum',applicant_name:'Name',applicant_email:'E-Mail',applicant_phone:'Telefon',applicant_address:'Adresse'};
 let requiredPolicy=null;
-let info=null, config=null, rules=new Map(), trials=new Map(), page=0, selected=null, dirty=false,busy=false;
+let quickChoice=null, dragChoice=null;
+const quickButtons=new Map();
+let info=null, config=null, splits={}, rules=new Map(), trials=new Map(), page=0, selected=null, dirty=false,busy=false;
 const setStatus=(s='',kind='')=>{$('status').textContent=s;$('status').className=kind};
 function problem(d){if(typeof d==='string')return d;if(Array.isArray(d))return d.map(x=>`${x.loc?.join('.')}: ${x.msg}`).join('\n');return `${d?.message||JSON.stringify(d)}${d?.block_id?' ('+d.block_id+')':''}${d?.target_lines!==undefined?' · Ziel: '+d.target_lines+' Zeilen'+(d.actual_lines!=null?' · Ist: '+d.actual_lines+' Zeilen':''):d?.max_lines!==undefined?' · Max. '+d.max_lines+' Zeilen':''}`}
 async function api(url,options={}){const r=await fetch(url,options);if(!r.ok){let d;try{d=(await r.json()).detail}catch{d=`HTTP ${r.status}`}throw Error(problem(d)+ (r.headers.get('X-Bewerbius-Request-ID')?' · Fehler-ID: '+r.headers.get('X-Bewerbius-Request-ID'):''))}return r}
@@ -20,22 +22,145 @@ function paintRequirements(){
   const required=requiredPolicy[$('type').value]||[];
   root.hidden=!required.length;root.replaceChildren();if(!required.length)return;
   const assigned=new Set([...rules.values()].filter(r=>r.mode==='field').map(r=>r.field));
+  if(assigned.has('company_recipient')){assigned.add('company_name');assigned.add('company_address')}
   if(assigned.has('company_street')&&assigned.has('company_postal_city'))assigned.add('company_address');
   const count=required.filter(f=>assigned.has(f)).length;
   root.append(make('strong',`Dynamische Pflichtfelder · ${count}/${required.length}`),make('p',count===required.length?(dirty?'Vollständig. Änderungen noch speichern.':'Vollständig zugeordnet.'):'Ordne die fehlenden Felder einem Textbereich zu. Entwürfe können gespeichert werden, aber Erstellen bleibt gesperrt.','muted small'));
   const grid=make('div',undefined,'requirement-grid');for(const f of required){const item=make('span',`${assigned.has(f)?'✓':'○'} ${fields[f]}`,assigned.has(f)?'complete':'missing');grid.append(item)}root.append(grid);
 }
 function current(){return info?.pages[page].blocks.find(b=>b.id===selected)}
-function payload(){return {name:$('name').value.trim(),document_type:$('type').value,rules:[...rules.values()].filter(r=>r.mode!=='locked'||r.label).map(r=>({...r,area:r.area?.map(Number)||null}))}}
-function setBusy(on){busy=on;for(const id of ['save','render','preflight','delete','export','file'])$(id).disabled=on;$('editor').inert=on;$('templates').inert=on;document.body.style.cursor=on?'progress':''}
+function payload(){return {name:$('name').value.trim(),document_type:$('type').value,splits,rules:[...rules.values()].filter(r=>r.mode!=='locked'||r.label).map(r=>({...r,area:r.area?.map(Number)||null}))}}
+function setBusy(on){busy=on;if(on)clearQuick();for(const id of ['save','render','preflight','delete','export','file'])$(id).disabled=on;$('editor').inert=on;$('templates').inert=on;document.body.style.cursor=on?'progress':''}
 async function run(fn){if(busy)return;setBusy(true);try{await fn()}catch(e){setStatus(e.message,'error')}finally{setBusy(false)}}
-async function library(){if(!requiredPolicy)requiredPolicy=await(await api('/editor/requirements')).json();paintRequirements();const arr=await (await api('/editor/templates')).json();$('templates').replaceChildren();for(const t of arr){const el=make('button',undefined,'template'+(t.template_id===info?.template_id?' active':''));el.append(make('span',t.name),make('small',types[t.document_type]||t.document_type));el.onclick=()=>{if(confirmLeave())run(()=>load(t.template_id))};$('templates').append(el)}}
-async function load(id,loaded=null){const a=loaded||await (await api('/templates/'+id)).json();const c=await (await api(`/editor/templates/${id}/config`)).json();info=a;config=c;rules=new Map(c.rules.map(r=>[r.block_id,r]));trials=new Map();page=0;selected=null;$('name').value=c.name;$('type').value=c.document_type;$('search').value='';$('empty').hidden=true;$('editor').hidden=false;$('warnings').hidden=!a.warnings.length;$('warnings').textContent=a.warnings.join('\n');clean();showPage();await library();setStatus(`${a.block_count} Textbereiche auf ${a.pages.length} Seite(n) erkannt.`)}
+async function library(){if(!requiredPolicy)requiredPolicy=await(await api('/editor/requirements')).json();paintRequirements();const arr=await (await api('/editor/templates')).json();$('templates').replaceChildren();for(const t of arr){const el=make('button',undefined,'template'+(t.template_id===info?.template_id?' active':''));el.append(make('span',t.name),make('small',types[t.document_type]||'Dokumenttyp auswählen'));el.onclick=()=>{if(confirmLeave())run(()=>load(t.template_id))};$('templates').append(el)}}
+async function load(id,loaded=null){const c=await (await api(`/editor/templates/${id}/config`)).json();const a=loaded&&!Object.keys(c.splits||{}).length?loaded:await(await api('/templates/'+id)).json();info=a;config=c;splits=c.splits||{};rules=new Map(c.rules.map(r=>[r.block_id,r]));trials=new Map();page=0;selected=null;$('name').value=c.name;$('type').value=Object.hasOwn(types,c.document_type)?c.document_type:'';$('search').value='';$('empty').hidden=true;$('editor').hidden=false;$('warnings').hidden=!a.warnings.length;$('warnings').textContent=a.warnings.join('\n');clean();showPage();await library();setStatus(Object.hasOwn(types,c.document_type)?`${a.block_count} Textbereiche auf ${a.pages.length} Seite(n) erkannt.`:'Bitte dieser älteren Vorlage den Dokumenttyp Anschreiben oder Lebenslauf zuweisen und speichern.',Object.hasOwn(types,c.document_type)?'':'warning')}
 function place(el,area,p){const [x0,y0,x1,y1]=area;Object.assign(el.style,{left:`${x0/p.width*100}%`,top:`${y0/p.height*100}%`,width:`${(x1-x0)/p.width*100}%`,height:`${(y1-y0)/p.height*100}%`})}
 function showPage(){const p=info.pages[page];$('page').textContent=`${page+1} / ${info.pages.length}`;$('prev').disabled=page===0;$('next').disabled=page===info.pages.length-1;$('count').textContent=`${p.blocks.length} Bereiche auf dieser Seite`;$('sheet').style.aspectRatio=`${p.width} / ${p.height}`;$('image').src=`${ep()}/pages/${p.page}.png`;$('image').style.aspectRatio=`${p.width} / ${p.height}`;selected=p.blocks[0]?.id||null;paint();detail()}
-function paint(){if(!info)return;const p=info.pages[page],q=$('search').value.toLowerCase();$('overlays').replaceChildren();$('blocks').replaceChildren();for(const b of p.blocks){const r=rule(b);const title=r.label||b.text.replace(/\s+/g,' ');const el=make('button',undefined,`region ${r.mode}${b.id===selected?' active':''}`);el.dataset.id=b.id;el.title=`${b.id}: ${title}`;el.setAttribute('aria-label',el.title);el.setAttribute('aria-pressed',String(b.id===selected));place(el,b.bbox,p);el.onclick=()=>select(b.id,true);$('overlays').append(el);if(q&&!`${b.text} ${r.label} ${b.id}`.toLowerCase().includes(q))continue;const item=make('button',undefined,`block ${r.mode}${b.id===selected?' active':''}`);item.dataset.id=b.id;const content=make('span',undefined,'snippet');content.append(make('span',title),make('small',`${b.id} · ${modes[r.mode]}${!b.editable?' · technisch gesperrt':''}`));item.append(make('span',undefined,'dot'),content);item.onclick=()=>select(b.id,false);$('blocks').append(item)}const b=current();if(b){const r=rule(b);if(r.mode!=='locked'){const box=make('div',undefined,`area-outline ${r.mode}`);place(box,r.area||b.area,p);$('overlays').append(box)}}}
+function quickRule(r,choice){
+  if(!choice||!['locked','manual','field','adapt','generate'].includes(choice.mode))return null;
+  if(choice.mode==='field'&&(!Object.hasOwn(fields,choice.field)||['company_street','company_postal_city'].includes(choice.field)))return null;
+  return {...r,mode:choice.mode,...(choice.mode==='field'?{field:choice.field}:{})};
+}
+function quickAllowed(b,choice){return !!b&&!!choice&&(b.editable||choice.mode==='locked')}
+function quickLabel(choice){return choice.mode==='field'?fields[choice.field]:modes[choice.mode]}
+function quickModeLabel(r){return r.mode==='field'&&r.field?fields[r.field]||modes.field:modes[r.mode]}
+function quickMessage(message='Ziehe ein Werkzeug auf einen Textblock oder wähle es per Klick und klicke anschließend auf den Textblock.'){
+  const hint=$('quickHint');if(hint)hint.textContent=message;
+}
+function clearDrag(){
+  dragChoice=null;
+  document.querySelectorAll('.quick-drop,.quick-forbidden').forEach(e=>e.classList.remove('quick-drop','quick-forbidden'));
+}
+function setQuick(choice){
+  quickChoice=choice;
+  for(const [key,button] of quickButtons)button.setAttribute('aria-pressed',String(!!choice&&key===choice.key));
+  $('editor').classList.toggle('quick-armed',!!choice);
+  quickMessage(choice?quickLabel(choice)+' ausgewählt. Textblock anklicken; Esc beendet die Schnellzuordnung.':undefined);
+}
+function clearQuick(){clearDrag();setQuick(null)}
+function applyQuick(b,choice,scroll){
+  if(busy||!info||!b||!info.pages[page].blocks.some(x=>x.id===b.id))return;
+  if(!quickAllowed(b,choice)){quickMessage('Dieser Textbereich ist technisch gesperrt.');return}
+  const before=rule(b),after=quickRule(before,choice);
+  if(!after)return;
+  if(before.mode===after.mode&&(after.mode!=='field'||before.field===after.field)){
+    select(b.id,scroll);quickMessage('Bereits zugeordnet: '+quickLabel(choice));return;
+  }
+  if(after.mode==='field'){
+    const existing=[...rules.values()].filter(r=>r.block_id!==b.id&&r.mode==='field'&&(r.field===after.field||
+      (after.field==='company_address'&&['company_street','company_postal_city'].includes(r.field))||
+      (after.field==='company_recipient'&&['company_name','company_address','company_street','company_postal_city'].includes(r.field))||
+      (r.field==='company_recipient'&&['company_name','company_address','company_street','company_postal_city'].includes(after.field))));
+    if(existing.length&&!confirm('Dieses dynamische Feld ist bereits '+existing.map(r=>r.block_id).join(', ')+' zugeordnet. Zusätzlich diesem Textblock zuordnen?'))return;
+  }
+  rules.set(b.id,after);change();select(b.id,scroll);
+  quickMessage(b.id+' · '+quickLabel(choice)+' zugeordnet. Änderungen noch speichern.');
+}
+function attachQuickTarget(el,b,scroll){
+  el.onclick=()=>quickChoice?applyQuick(b,quickChoice,scroll):select(b.id,scroll);
+  el.addEventListener('dragover',e=>{
+    if(!dragChoice||busy)return;
+    e.preventDefault();
+    const allowed=quickAllowed(b,dragChoice);
+    e.dataTransfer.dropEffect=allowed?'copy':'none';
+    el.classList.toggle('quick-drop',allowed);el.classList.toggle('quick-forbidden',!allowed);
+  });
+  el.addEventListener('dragleave',e=>{
+    if(!e.relatedTarget||!el.contains(e.relatedTarget))el.classList.remove('quick-drop','quick-forbidden');
+  });
+  el.addEventListener('drop',e=>{
+    if(!dragChoice)return;
+    e.preventDefault();e.stopPropagation();
+    const choice=dragChoice;clearDrag();applyQuick(b,choice,scroll);
+  });
+}
+function initQuick(){
+  const groups=[
+    ['quickFields',Object.keys(fields).filter(f=>!['company_street','company_postal_city'].includes(f)).map(field=>({mode:'field',field,key:'field:'+field,label:fields[field]}))],
+    ['quickModes',[{mode:'locked',label:'Original sperren'},{mode:'adapt',label:'KI anpassen'},{mode:'generate',label:'KI neu schreiben'},{mode:'manual',label:'Manuell'}].map(t=>({...t,key:t.mode}))]
+  ];
+  for(const [id,choices] of groups){
+    for(const choice of choices){
+      const button=make('button',choice.label,'quick-tool '+choice.mode);
+      button.type='button';button.draggable=true;button.setAttribute('aria-pressed','false');
+      button.title=choice.label+' · ziehen oder anklicken';
+      button.onclick=()=>setQuick(quickChoice?.key===choice.key?null:choice);
+      button.addEventListener('dragstart',e=>{
+        if(busy){e.preventDefault();return}
+        dragChoice=choice;e.dataTransfer.setData('application/x-bewerbius-assignment',choice.key);e.dataTransfer.effectAllowed='copy';
+        quickMessage(quickLabel(choice)+' auf einen erkannten Textblock ziehen.');
+      });
+      button.addEventListener('dragend',()=>{clearDrag();quickMessage(quickChoice?quickLabel(quickChoice)+' ausgewählt. Textblock anklicken; Esc beendet die Schnellzuordnung.':undefined)});
+      quickButtons.set(choice.key,button);$(id).append(button);
+    }
+  }
+  $('quickCancel').onclick=clearQuick;
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(quickChoice||dragChoice)){clearQuick();e.preventDefault()}});
+  for(const id of ['navTemplates','navProfile','navGenerate'])$(id).addEventListener('click',clearQuick);
+}
+function paint(){if(!info)return;const p=info.pages[page],q=$('search').value.toLowerCase();$('overlays').replaceChildren();$('blocks').replaceChildren();for(const b of p.blocks){const r=rule(b);const title=r.label||b.text.replace(/\s+/g,' ');const el=make('button',undefined,`region ${r.mode}${b.id===selected?' active':''}`);el.dataset.id=b.id;el.title=`${b.id}: ${title} · ${quickModeLabel(r)}`;el.setAttribute('aria-label',el.title);el.setAttribute('aria-pressed',String(b.id===selected));place(el,b.bbox,p);attachQuickTarget(el,b,true);$('overlays').append(el);if(q&&!`${b.text} ${r.label} ${b.id}`.toLowerCase().includes(q))continue;const item=make('button',undefined,`block ${r.mode}${b.id===selected?' active':''}`);item.dataset.id=b.id;const content=make('span',undefined,'snippet');content.append(make('span',title),make('small',`${b.id} · ${quickModeLabel(r)}${!b.editable?' · technisch gesperrt':''}`));item.append(make('span',undefined,'dot'),content);attachQuickTarget(item,b,false);$('blocks').append(item)}const b=current();if(b){const r=rule(b);if(r.mode!=='locked'){const box=make('div',undefined,`area-outline ${r.mode}`);place(box,r.area||b.area,p);$('overlays').append(box)}}}
 function select(id,scroll){selected=id;paint();detail();if(scroll){const e=[...$('blocks').children].find(x=>x.dataset.id===id);if(e)e.scrollIntoView({block:'nearest',inline:'nearest'})}}
-function detail(){const b=current();$('detail').hidden=!b;if(!b)return;const r=rule(b);$('blockTitle').textContent=b.id;$('technical').textContent=b.editable?'Bearbeitbar':'Technisch gesperrt';$('label').value=r.label;$('original').value=b.text;$('metrics').textContent=`${b.font} · ${b.font_size.toFixed(2)} pt · ${b.line_count} Zeilen · ca. ${b.estimated_characters} Zeichen (automatische Fläche, Orientierung)`;$('mode').value=r.mode;$('mode').disabled=!b.editable;$('fieldBox').hidden=r.mode!=='field';for(const o of $('field').options){if(['company_street','company_postal_city'].includes(o.value))o.hidden=o.value!==r.field;};$('field').value=r.field||'';$('instructionBox').hidden=!['adapt','generate'].includes(r.mode);$('instruction').value=r.instruction;$('editBox').hidden=r.mode==='locked';$('textLabel').textContent=r.mode==='manual'?'Manueller Ersatztext':'Optionaler Testtext';$('text').value=r.mode==='manual'?r.manual_text:(trials.get(b.id)||'');$('textHelp').textContent=r.mode==='manual'?'Wird in der Konfiguration gespeichert. Leerer Text entfernt den Bereich.':'Nur für diesen Test; leer lässt den Originaltext stehen. Keine KI-Anfrage.';$('scale').value=String(r.min_font_scale);$('fallback').checked=r.allow_font_fallback;$('coords').replaceChildren();(r.area||b.area).forEach((val,i)=>{const label=make('label',['Links (pt)','Oben (pt)','Rechts (pt)','Unten (pt)'][i]);const input=make('input');input.type='number';input.step='0.0001';input.value=val;input.onchange=()=>{if(input.value===''||!Number.isFinite(input.valueAsNumber)){input.value=(r.area||b.area)[i];return}r.area=[...(r.area||b.area)];r.area[i]=input.valueAsNumber;change();paint()};label.append(input);$('coords').append(label)})}
+function detail(){const b=current();$('detail').hidden=!b;if(!b)return;const r=rule(b);paintSplit(b);$('blockTitle').textContent=b.id;$('technical').textContent=b.editable?'Bearbeitbar':'Technisch gesperrt';$('label').value=r.label;$('original').value=b.text;$('metrics').textContent=`${b.font} · ${b.font_size.toFixed(2)} pt · ${b.line_count} Zeilen · ca. ${b.estimated_characters} Zeichen (automatische Fläche, Orientierung)`;$('mode').value=r.mode;$('mode').disabled=!b.editable;$('fieldBox').hidden=r.mode!=='field';for(const o of $('field').options){if(['company_street','company_postal_city'].includes(o.value))o.hidden=o.value!==r.field;};$('field').value=r.field||'';$('instructionBox').hidden=!['adapt','generate'].includes(r.mode);$('instruction').value=r.instruction;$('editBox').hidden=r.mode==='locked';$('textLabel').textContent=r.mode==='manual'?'Manueller Ersatztext':'Optionaler Testtext';$('text').value=r.mode==='manual'?r.manual_text:(trials.get(b.id)||'');$('textHelp').textContent=r.mode==='manual'?'Wird in der Konfiguration gespeichert. Leerer Text entfernt den Bereich.':'Nur für diesen Test; leer lässt den Originaltext stehen. Keine KI-Anfrage.';$('scale').value=String(r.min_font_scale);$('fallback').checked=r.allow_font_fallback;$('coords').replaceChildren();(r.area||b.area).forEach((val,i)=>{const label=make('label',['Links (pt)','Oben (pt)','Rechts (pt)','Unten (pt)'][i]);const input=make('input');input.type='number';input.step='0.0001';input.value=val;input.onchange=()=>{if(input.value===''||!Number.isFinite(input.valueAsNumber)){input.value=(r.area||b.area)[i];return}r.area=[...(r.area||b.area)];r.area[i]=input.valueAsNumber;change();paint()};label.append(input);$('coords').append(label)})}
+function paintSplit(b){
+  const root=b.split_parent||b.id;
+  const canSplit=b.editable&&b.line_count>1;
+  $('splitControls').hidden=!canSplit&&!b.split_parent;
+  $('splitChoice').hidden=!canSplit;
+  $('splitBlock').hidden=!canSplit;
+  $('resetSplit').hidden=!b.split_parent;
+  $('splitInfo').textContent=b.split_parent?'Teil eines Originalblocks ('+(b.split_start+1)+'–'+b.split_end+' von '+b.split_total+' Zeilen).':'Textblock an einer vorhandenen Zeilengrenze trennen.';
+  const select=$('splitLine');select.replaceChildren();
+  if(canSplit){
+    const lines=b.text.split('\n');
+    for(let i=1;i<b.line_count;i++){
+      const label='Nach Zeile '+i+': '+(lines[i-1]||'').slice(0,65);
+      const option=make('option',label);option.value=String(i);select.append(option);
+    }
+  }
+}
+function splitFamily(root){return info.pages.flatMap(p=>p.blocks).filter(b=>b.id===root||b.split_parent===root)}
+async function changeSplit(reset=false){
+  const b=current();if(!b||(!reset&&(!b.editable||b.line_count<2))||(reset&&!b.split_parent))return;
+  const root=b.split_parent||b.id, family=splitFamily(root);
+  const position=(b.split_start||0)+Number($('splitLine').value);
+  if(!reset&&(!Number.isInteger(position)||position<=(b.split_start||0)||position>=(b.split_end||b.line_count)))return;
+  const configured=family.some(x=>{const r=rules.get(x.id);return r&&(r.mode!=='locked'||r.label||r.instruction||r.area||trials.has(x.id))});
+  if(configured&&!confirm('Die Zuordnungen und Detaileinstellungen dieses Originalblocks werden zurückgesetzt. Andere Textbereiche bleiben unverändert. Fortfahren?'))return;
+  const next={...splits};
+  if(reset)delete next[root];
+  else next[root]=[...new Set([...(splits[root]||[]),position])].sort((a,b)=>a-b);
+  await run(async()=>{
+    const updated=await(await api(ep()+'/split-preview',json('POST',{splits:next}))).json();
+    for(const x of family){rules.delete(x.id);trials.delete(x.id)}
+    splits=next;info=updated;
+    $('search').value='';showPage();
+    const target=info.pages[page].blocks.find(x=>reset?x.id===root:x.split_parent===root&&x.split_start===(b.split_start||0));
+    if(target)select(target.id,true);
+    change();setStatus(reset?'Originalblock wiederhergestellt. Neue Konfiguration noch speichern.':'Textblock aufgeteilt. Teilblöcke zuordnen und anschließend speichern.','success');
+  });
+}
+$('splitBlock').onclick=()=>changeSplit(false);
+$('resetSplit').onclick=()=>changeSplit(true);
 const chooseField=make('option','Bitte Feld wählen …');chooseField.value='';$('field').append(chooseField);
 for(const [v,t] of Object.entries(fields)){const o=make('option',t);o.value=v;o.hidden=['company_street','company_postal_city'].includes(v);$('field').append(o)}
 $('file').onchange=()=>{const f=$('file').files[0];$('file').value='';if(!f||!confirmLeave())return;run(async()=>{if(f.size>20*1024*1024)throw Error('Maximal 20 MiB.');setStatus('PDF wird analysiert …');const a=await(await api('/analyze',{method:'POST',headers:{'Content-Type':'application/pdf'},body:f})).json();await load(a.template_id,a);if(!config.rules.length&&config.name.startsWith('Vorlage ')){$('name').value=f.name.replace(/\.pdf$/i,'').slice(0,120)||'Vorlage';change();await save(false)}})};
@@ -46,11 +171,12 @@ $('mode').onchange=()=>{const b=current(),r=rule(b);r.mode=$('mode').value;chang
 $('field').onchange=()=>{rule(current()).field=$('field').value;change();detail()};$('instruction').oninput=()=>{rule(current()).instruction=$('instruction').value;change()};
 $('text').oninput=()=>{const b=current(),r=rule(b);if(r.mode==='manual'){r.manual_text=$('text').value;change()}else if($('text').value)trials.set(b.id,$('text').value);else trials.delete(b.id)};
 $('scale').onchange=()=>{rule(current()).min_font_scale=Number($('scale').value);change()};$('fallback').onchange=()=>{rule(current()).allow_font_fallback=$('fallback').checked;change()};$('resetArea').onclick=()=>{rule(current()).area=null;change();paint();detail()};
-async function save(notify=true){const c=payload();if(!c.name)throw Error('Bitte einen Vorlagennamen eingeben.');config=await(await api(`${ep()}/config`,json('PUT',c))).json();clean();await library();if(notify)setStatus('Vorlagenkonfiguration gespeichert.','success')}
+async function save(notify=true){const c=payload();if(!c.name)throw Error('Bitte einen Vorlagennamen eingeben.');if(!Object.hasOwn(types,c.document_type))throw Error('Bitte Anschreiben oder Lebenslauf als Dokumenttyp wählen.');config=await(await api(`${ep()}/config`,json('PUT',c))).json();clean();await library();if(notify)setStatus('Vorlagenkonfiguration gespeichert.','success')}
 function download(blob,name){const url=URL.createObjectURL(blob),a=make('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 $('save').onclick=()=>run(()=>save());$('export').onclick=()=>run(async()=>{await save(false);download(new Blob([JSON.stringify({schema_version:'1.0',template_id:info.template_id,...config},null,2)],{type:'application/json'}),'template-config.json');setStatus('JSON-Konfiguration exportiert.','success')});
 $('delete').onclick=()=>{if(confirm('PDF und Konfiguration endgültig vom Server löschen?'))run(async()=>{await api('/templates/'+info.template_id,{method:'DELETE'});info=null;clean();$('editor').hidden=true;$('empty').hidden=false;await library();setStatus('Vorlage gelöscht.','success')})};
 function testPayload(){return {replacements:Object.fromEntries([...trials].filter(([id])=>rules.has(id)&&!['locked','manual'].includes(rules.get(id).mode)))}}
 async function test(render){await save(false);setStatus('Layout wird geprüft …');const req=testPayload(),p=await(await api(`${ep()}/preflight`,json('POST',req))).json();if(!p.ok){setStatus(problem(p.problem),'error');return}if(render){const r=await api(`${ep()}/render`,json('POST',req));download(await r.blob(),'test-bewerbung.pdf')}setStatus(`Layout passt. ${p.blocks.length} geänderte(r) Bereich(e).${p.blocks.length?'\n'+p.blocks.map(b=>`${b.block_id}: ${b.lines} Zeilen · ${b.font_size} pt · ${b.font}${b.font_fallback?' (Ersatzschrift)':''}`).join('\n'):' Keine Textänderung eingetragen.'}`,'success')}
 $('preflight').onclick=()=>run(()=>test(false));$('render').onclick=()=>run(()=>test(true));window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+initQuick();
 run(library);

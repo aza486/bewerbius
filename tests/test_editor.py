@@ -45,3 +45,22 @@ def test_invalid_config(tmp_path,monkeypatch):
     for r in [{'block_id':'p1-b999','mode':'manual'},{'block_id':bid,'mode':'field','field':'bogus'},{'block_id':bid,'mode':'generate','area':[0,0,595,842]}]:
         assert c.put(b+'/config',json={'name':'Test','rules':[r]}).status_code==422
     assert c.get(b+'/config').json()['rules']==[]
+
+
+def test_only_cover_letter_and_resume_can_be_saved(tmp_path,monkeypatch):
+    c,a,b=setup(tmp_path,monkeypatch)
+    cfg={'name':'Test','rules':[]}
+    for kind in ('cover_letter','resume'):
+        assert c.put(b+'/config',json={**cfg,'document_type':kind}).status_code==200
+    rejected=c.put(b+'/config',json={**cfg,'document_type':'other'})
+    assert rejected.status_code==422
+    assert rejected.json()['detail']['code']=='invalid_document_type'
+    assert c.get(b+'/config').json()['document_type']=='resume'
+    # Existing legacy data remains accessible until the user chooses a type.
+    legacy={**cfg,'document_type':'other'}
+    (tmp_path/(a['template_id']+'.json')).write_text(json.dumps(legacy),encoding='utf-8')
+    assert c.get(b+'/config').json()==legacy
+    assert c.get('/templates/'+a['template_id']).status_code==200
+    assert c.get('/editor/templates').json()[0]['document_type']=='other'
+    assert c.put(b+'/config',json={**legacy,'document_type':'resume'}).status_code==200
+    assert 'value="other"' not in c.get('/').text

@@ -8,12 +8,13 @@ from urllib.parse import urlsplit
 from urllib.request import Request as URLRequest, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.error import HTTPError, URLError
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+import pymupdf as fitz
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from editor import Configuration, validate_config, read_config, info, index, original, readiness
 from profiles import current
-from pdf_engine import render, measure_candidates, PDFError
+from pdf_engine import render, measure_candidates, PDFError, analyze
 
 router=APIRouter(prefix='/applications', tags=['applications'])
 MAX_REQUEST=64*1024
@@ -25,6 +26,9 @@ MAX_REPAIRS_TOTAL=20
 BUSY=threading.Lock()
 PENDING={}  # one local draft, expires after 30 minutes or process restart
 PENDING_TTL=1800
+RESULTS={}
+RESULT_TTL=3600
+MAX_REVISION_REQUEST=1024*1024
 LOG=logging.getLogger('uvicorn.error')
 TRACE=ContextVar('bewerbius_trace',default='-')
 STAGES={'Auftrag validieren','Recherche-Eingabe','Eingabe und Rechercheauftrag','02 · Recherche-Agent + Websuche','Recherche auswerten + Quellen sichern','PLZ-Nachrecherche vorbereiten','02b · PLZ-Nachrecherche (Websuche)','PLZ-Nachrecherche auswerten','Firmendaten finalisieren','Dynamischen Schreibauftrag vorbereiten','OpenAI · Anschreiben schreiben und prüfen','Generierung validieren','Gezielte Layout-Kürzung vorbereiten','OpenAI · Betroffenen Absatz kürzen','Kürzung validieren'}
@@ -156,6 +160,32 @@ def subject(title,de):
         return 'Bewerbung als '+title
     return title
 
+def application_email(job_title, salutation, company, applicant, language='de'):
+    """Build a short draft from the final local field values, never an AI call."""
+    def single(value): return ' '.join(value.split())
+    title=single(job_title)
+    greeting=single(salutation).rstrip(',! .')
+    company=single(company)
+    applicant=single(applicant)
+    if language=='de':
+        title=re.sub(r'^(?:Bewerbung\s+als\s+)+','',title,flags=re.I).strip()
+        if greeting.casefold() in ('','sehr geehrte damen und herren','guten tag','hallo','dear hiring team'):
+            greeting=f'Hallo {company}-Team' if company else 'Guten Tag'
+        mail_subject='Bewerbung als '+title if title else 'Bewerbung'
+        body=f'{greeting},\n\nhiermit bewerbe ich mich als {title}. Mein Anschreiben finden Sie im Anhang.\n\nMit freundlichen Grüßen'
+        if not title: body=f'{greeting},\n\nhiermit bewerbe ich mich auf die ausgeschriebene Stelle. Mein Anschreiben finden Sie im Anhang.\n\nMit freundlichen Grüßen'
+    else:
+        title=re.sub(r'^(?:Application\s+(?:for|as)\s+)+','',title,flags=re.I).strip()
+        if greeting.casefold() in ('','dear hiring team','dear sir or madam','hello','hi'):
+            greeting=f'Hello {company} team' if company else 'Hello'
+        mail_subject='Application for '+title if title else 'Application'
+        body=f'{greeting},\n\nI would like to apply for the {title} position. Please find my cover letter attached.\n\nKind regards' if title else f'{greeting},\n\nI would like to apply for the advertised position. Please find my cover letter attached.\n\nKind regards'
+    if applicant: body+='\n'+applicant
+    return dict(subject=mail_subject,body=body)
+
+def result_email(fields,language):
+    return application_email(fields['job_title'],fields['salutation'],fields['company_name'],fields['applicant_name'],language)
+
 def length_budget(block):
     original=len(' '.join(block['text'].split()))
     return original,max(1,round(original*1.10))
@@ -167,6 +197,9 @@ def greeting_continuation(idx,active):
     greetings=[r for r in active if r.mode=='field' and r.field=='salutation']
     if len(greetings)!=1: return None
     b=idx[greetings[0].block_id][1]; x,y=b['bbox'][0],b['bbox'][3]
+    if b.get('split_parent'):
+        sibling=next((v[1] for v in idx.values() if v[1].get('split_parent')==b['split_parent'] and v[1].get('split_start')==b['split_end']),None)
+        if sibling: return sibling['id']
     candidates=[v[1] for v in idx.values() if v[1]['page']==b['page'] and v[1]['bbox'][1]>=y-.01 and abs(v[1]['bbox'][0]-x)<=max(4,b['font_size']*.75)]
     return min(candidates,key=lambda v:v['bbox'][1])['id'] if candidates else None
 
@@ -202,11 +235,11 @@ def repair_targets(count,suggested,code):
     return [max(v,count+1) for v in values]
 
 
-def select_repair(data,edit,old,variants,suggested):
+def select_repair(data,edit,old,variants,suggested,splits=None):
     # Deduplicate after local style/case normalization. The final full render
     # still validates all collisions, glyphs and protected text.
     variants=list(dict.fromkeys(variants))
-    measurements=measure_candidates(data,edit,variants)
+    measurements=measure_candidates(data,edit,variants,splits)
     for text,measure in zip(variants,measurements):
         if measure['ok']: return text,measurements
     usable=[(t,m) for t,m in zip(variants,measurements) if m.get('code') in ('overflow','underflow')]
@@ -234,6 +267,7 @@ def field_values(req,profile,research,title):
     if street and city: values.update(company_street=street,company_postal_city=city)
     elif not values['company_street'] or not values['company_postal_city'] or not any(isinstance(x,str) and x.startswith('https://') and not invalid_chars(x) for x in (research.get('sources') if isinstance(research.get('sources'),list) else [])): values.update(company_street='',company_postal_city='')
     values['company_address']='\n'.join(filter(None,[values['company_street'],values['company_postal_city']]))
+    values['company_recipient']='\n'.join((values['company_name'],values['company_address'])) if values['company_address'] else ''
     if req.salutation: values['salutation']=req.salutation.strip()
     elif req.contact:
         raw=req.contact.rstrip(',').strip()
@@ -245,7 +279,7 @@ def field_values(req,profile,research,title):
     values.update(job_title=subject(req.job_title.strip() or title,de),date=format_date(de),applicant_name=' '.join(filter(None,[p.get('first_name'),p.get('last_name')])),applicant_email=p.get('email',''),applicant_phone=p.get('phone',''),applicant_address=p.get('address',''))
     return values
 
-FIELD_LABELS={'company_name':'Unternehmen','company_address':'Anschrift','company_street':'Straße / Hausnummer','company_postal_city':'PLZ / Ort','job_title':'Stellenbezeichnung','salutation':'Anrede','date':'Datum','applicant_name':'Name','applicant_email':'E-Mail','applicant_phone':'Telefon','applicant_address':'Adresse'}
+FIELD_LABELS={'company_recipient':'Unternehmen + Anschrift','company_name':'Unternehmen','company_address':'Anschrift','company_street':'Straße / Hausnummer','company_postal_city':'PLZ / Ort','job_title':'Stellenbezeichnung','salutation':'Anrede','date':'Datum','applicant_name':'Name','applicant_email':'E-Mail','applicant_phone':'Telefon','applicant_address':'Adresse'}
 
 def profile_missing_fields(cfg,profile):
     p=profile.get('personal_information',{})
@@ -263,8 +297,10 @@ def generate_application(req):
         if not valid: fail('invalid_url','Bitte eine gültige öffentliche HTTP(S)-Stellen-URL eingeben.')
     manual_address(req)
     # Snapshot all relevant input once; never trust model with renderer permissions.
-    data=original(req.template_id); a=info(req.template_id)
-    cfg=validate_config(Configuration.model_validate(read_config(req.template_id)),a)
+    data=original(req.template_id); cfg=Configuration.model_validate(read_config(req.template_id))
+    try: a=analyze(data,cfg.splits)
+    except PDFError as exc: raise HTTPException(422,exc.problem)
+    cfg=validate_config(cfg,a)
     if cfg.document_type!='cover_letter': fail('document_type','Phase 4 unterstützt Anschreiben. Lebensläufe folgen in Phase 5.')
     idx=index(a); active=[r for r in cfg.rules if r.mode!='locked']
     if not active or not any(r.mode in ('field','adapt','generate') for r in active): fail('no_dynamic_blocks','Bitte mindestens ein dynamisches Feld oder einen KI-Bereich konfigurieren und speichern.')
@@ -317,6 +353,8 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
         if sum(r.mode=='field' and r.field==field for r in active)>1:
             warnings.append(f'Dynamisches Feld mehrfach zugeordnet: {FIELD_LABELS[field]}. Bitte Zuordnung kontrollieren.')
     assigned={r.field for r in active if r.mode=='field'}
+    if 'company_recipient' in assigned and assigned.intersection({'company_name','company_address','company_street','company_postal_city'}):
+        warnings.append('Unternehmen + Anschrift und einzelne Empfängerfelder sind gleichzeitig zugeordnet. Bitte doppelte Zuordnungen prüfen.')
     if 'company_address' in assigned and assigned.intersection({'company_street','company_postal_city'}):
         warnings.append('Anschrift und alte getrennte Adressfelder sind gleichzeitig zugeordnet. Bitte doppelte Zuordnungen prüfen.')
     if req.company and research_value(research,'company_name').casefold()!=req.company.casefold(): warnings.append('Recherchierter Firmenname weicht ab; bitte die Angaben prüfen.')
@@ -338,7 +376,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     while True:
         event('layout_start',attempt=attempts+1)
         try:
-            pdf,report=render(data,edits()); break
+            pdf,report=render(data,edits(),cfg.splits); break
         except PDFError as exc:
             problem=exc.problem; bid=problem.get('block_id')
             event('layout_failed',code=problem.get('code'),block=bid,actual_lines=problem.get('actual_lines','-'),target_lines=problem.get('target_lines','-'))
@@ -367,7 +405,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             # Older workflow replies with one candidate remain valid.
             if len(variants)>1:
                 unique=list(dict.fromkeys(variants))
-                revised,measured=select_repair(data,block_edit(ai[bid]),old,unique,suggested)
+                revised,measured=select_repair(data,block_edit(ai[bid]),old,unique,suggested,cfg.splits)
                 for candidate,m in zip(unique,measured):
                     event('repair_candidate',block=bid,lines=m.get('actual_lines'),fits=m['ok'],characters=text_length(candidate))
                     history[bid].append(dict(actual_lines=m.get('actual_lines'),characters=text_length(candidate),code=m.get('code','fit')))
@@ -384,7 +422,14 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     if len(pdf)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
     sources=research.get('sources',[])
     sources=[s for s in sources if isinstance(s,str) and s.startswith('https://') and len(s)<=2000 and not invalid_chars(s)][:4] if isinstance(sources,list) else []
-    return dict(ok=True,pdf_base64=base64.b64encode(pdf).decode('ascii'),replacements=[dict(block_id=r.block_id,label=r.label or r.field or r.block_id,mode=r.mode,text=replacements[r.block_id]) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
+    result=dict(ok=True,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
+    mail_fields={k:fields[k] for k in ('job_title','salutation','company_name','applicant_name')}
+    result['email']=result_email(mail_fields,language)
+    draft_id=uuid4().hex
+    draft=dict(mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
+    RESULTS.clear()
+    RESULTS[draft_id]=draft
+    return result_response(draft)
 
 @router.get('/status')
 def status(): return {'configured':settings() is not None,'document_type':'cover_letter'}
@@ -429,3 +474,103 @@ async def complete_address(body:AddressCompletion):
         if result.get('ok'): PENDING.pop(body.draft_id,None)
         return JSONResponse(result,headers={'Cache-Control':'no-store'})
     finally: BUSY.release()
+
+
+def result_response(draft):
+    with fitz.open(stream=draft['pdf'],filetype='pdf') as doc:
+        pages=len(doc)
+    return dict(**draft['result'],result_id=draft['id'],revision=draft['revision'],page_count=pages,pdf_base64=base64.b64encode(draft['pdf']).decode('ascii'))
+
+def get_result(draft_id):
+    draft=RESULTS.get(draft_id)
+    if not draft or time.monotonic()-draft['updated']>RESULT_TTL:
+        if draft and RESULTS.get(draft_id) is draft:
+            RESULTS.pop(draft_id,None)
+        fail('result_expired','Ergebnis-Entwurf nicht mehr verfügbar. Bitte Bewerbung neu erstellen.',409)
+    return draft
+
+class Revision(BaseModel):
+    model_config=ConfigDict(extra='forbid',strict=True)
+    result_id:str=Field(pattern=r'^[a-f0-9]{32}$')
+    revision:int=Field(ge=0)
+    replacements:dict[str,str]=Field(min_length=1,max_length=200)
+
+def revise_result(req):
+    draft=get_result(req.result_id)
+    if req.revision!=draft['revision']:
+        fail('result_conflict','Ergebnis wurde inzwischen geändert. Bitte den aktuellen Entwurf erneut öffnen.',409)
+    current={x['block_id']:x['text'] for x in draft['result']['replacements']}
+    rules={r.block_id:r for r in draft['rules']}
+    idx=draft['idx']
+    for bid,text in req.replacements.items():
+        if bid not in rules or rules[bid].mode=='locked' or not idx[bid][1]['editable']:
+            fail('locked_block','Dieser Bereich ist nicht zur Ergebnisbearbeitung freigegeben.',block_id=bid)
+        text=text.replace('\r\n','\n').replace('\r','\n')
+        if len(text)>20000 or invalid_chars(text,True) or (not text.strip() and rules[bid].mode!='manual'):
+            fail('invalid_text','Bitte gültigen Text eingeben (max. 20.000 Zeichen).',block_id=bid)
+        current[bid]=text
+    baseline={x['block_id']:x for x in draft['result']['layout']}
+    edits=[]
+    for bid,r in rules.items():
+        b=idx[bid][1];text=current[bid]
+        if text==b['text'] and bid not in baseline: continue
+        area=r.area or b['area']
+        edit=dict(block_id=bid,text=text,area=area,min_font_scale=1.0 if bid in draft['ai'] else r.min_font_scale,allow_font_fallback=r.allow_font_fallback)
+        if bid in draft['ai']:
+            wrap=r.area or b['original_area']
+            edit.update(target_lines=b['line_count'],wrap_width=wrap[2]-wrap[0])
+        edits.append(edit)
+    try: output,report=render(draft['original'],edits,draft.get('splits'))
+    except PDFError as exc: raise HTTPException(422,exc.problem)
+    new_layout={x['block_id']:x for x in report}
+    for bid in rules:
+        b=idx[bid][1]
+        old=baseline.get(bid)
+        new=new_layout.get(bid)
+        old_lines=old['lines'] if old else b['line_count']
+        new_lines=new['lines'] if new else b['line_count']
+        old_size=old['font_size'] if old else round(b['font_size'],3)
+        new_size=new['font_size'] if new else round(b['font_size'],3)
+        if old_lines!=new_lines or abs(old_size-new_size)>.001 or bool(old and old['font_fallback'])!=bool(new and new['font_fallback']) or (old and new and old['font']!=new['font']):
+            fail('revision_layout','Text muss in das bestehende Layout passen. Bitte Textlänge anpassen.',block_id=bid,target_lines=old_lines,actual_lines=new_lines)
+    if len(output)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
+    result={**draft['result'],'layout':report,'replacements':[{**x,'text':current[x['block_id']]} for x in draft['result']['replacements']]}
+    companies=[current[bid] for bid,r in rules.items() if r.mode=='field' and r.field=='company_name']
+    if len(companies)==1: result['company']=companies[0]
+    elif not companies:
+        recipients=[current[bid].split('\n',1)[0] for bid,r in rules.items() if r.mode=='field' and r.field=='company_recipient']
+        if len(recipients)==1: result['company']=recipients[0]
+    mail_fields={**draft['mail_fields'],'company_name':result['company']}
+    for field in ('job_title','salutation','applicant_name'):
+        values=[current[bid] for bid,r in rules.items() if r.mode=='field' and r.field==field]
+        if len(values)==1: mail_fields[field]=values[0]
+    result['email']=result_email(mail_fields,draft['language'])
+    updated={**draft,'mail_fields':mail_fields,'pdf':output,'result':result,'revision':draft['revision']+1,'updated':time.monotonic()}
+    RESULTS[req.result_id]=updated
+    event('result_revised',blocks=len(req.replacements),revision=updated['revision'])
+    return result_response(updated)
+
+@router.post('/revise')
+async def revise(request:Request):
+    if request.headers.get('content-type','').split(';')[0].strip().lower()!='application/json':
+        fail('content_type','Bitte application/json verwenden.',415)
+    raw=bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw)>MAX_REVISION_REQUEST: fail('request_too_large','Maximal 1 MiB pro Textkorrektur.',413)
+    try: body=Revision.model_validate_json(bytes(raw))
+    except (ValidationError,ValueError): fail('invalid_request','Ungültige Textkorrektur.')
+    if not BUSY.acquire(blocking=False): fail('busy','Eine Bewerbung wird bereits verarbeitet.',409)
+    try: result=await run_in_threadpool(revise_result,body)
+    finally: BUSY.release()
+    return JSONResponse(result,headers={'Cache-Control':'no-store'})
+
+@router.get('/result/{draft_id}/pages/{page_number}.png')
+def result_page(draft_id:str,page_number:int):
+    draft=get_result(draft_id)
+    with fitz.open(stream=draft['pdf'],filetype='pdf') as doc:
+        if not 1<=page_number<=len(doc): fail('invalid_page','Seite nicht gefunden.',404)
+        p=doc[page_number-1]
+        scale=min(2.0,1800/max(p.rect.width,p.rect.height))
+        image=p.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False,annots=False)
+        return Response(image.tobytes('png'),media_type='image/png',headers={'Cache-Control':'no-store'})
