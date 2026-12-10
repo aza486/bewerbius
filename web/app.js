@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const modes={locked:'Gesperrt',manual:'Manuell',field:'Dynamisches Feld',adapt:'KI-Anpassung',generate:'KI-Neugenerierung'};
 const types={cover_letter:'Anschreiben',resume:'Lebenslauf'};
-const fields={company_name:'Unternehmen',company_address:'Anschrift',company_recipient:'Unternehmen + Anschrift',company_street:'Straße / Hausnummer (Altbestand)',company_postal_city:'PLZ / Ort (Altbestand)',job_title:'Stellenbezeichnung',salutation:'Anrede',date:'Datum',applicant_name:'Name',applicant_email:'E-Mail',applicant_phone:'Telefon',applicant_address:'Adresse'};
+const fields={company_name:'Unternehmen',company_address:'Anschrift',company_recipient:'Unternehmen + Anschrift',company_street:'Straße / Hausnummer (Altbestand)',company_postal_city:'PLZ / Ort (Altbestand)',job_title:'Stellenbezeichnung',salutation:'Anrede',closing:'Grußformel',date:'Datum',applicant_name:'Name',applicant_email:'E-Mail',applicant_phone:'Telefon',applicant_address:'Adresse'};
 let requiredPolicy=null;
 let quickChoice=null, dragChoice=null;
 const quickButtons=new Map();

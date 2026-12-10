@@ -2,6 +2,7 @@
 import base64, json, os, re, threading, logging, time
 from contextvars import ContextVar
 from uuid import uuid4
+from typing import Literal
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit
@@ -56,6 +57,7 @@ class Application(BaseModel):
     company_street:str=Field(default='',max_length=200)
     company_postal_city:str=Field(default='',max_length=200)
     notes:str=Field(default='',max_length=4000)
+    language:Literal['auto','de','en']='auto'
     consent:bool=False
 
 def fail(code,message,status=422,**extra):
@@ -261,9 +263,38 @@ def select_repair(data,edit,old,variants,suggested,splits=None):
         return delta,fill,t==old,abs(text_length(t)-suggested)
     return min(usable,key=score)[0],measurements
 
+def application_language(req,profile):
+    """Resolve the output language once; free text supports common explicit requests."""
+    if req.language in ('de','en'): return req.language
+    notes=req.notes.casefold()
+    en=r'\b(?:auf|in)\s+englisch\b|\b(?:auf|in)\s+english\b|\benglish\s+(?:cover letter|application|only)\b|\b(?:write|draft|compose)\b[^\n.]{0,80}\bin\s+english\b|^\s*(?:englisch|english)\s*[.!]?\s*$'
+    de=r'\b(?:auf|in)\s+deutsch\b|\bin\s+german\b|\bgerman\s+(?:cover letter|application|only)\b|^\s*(?:deutsch|german)\s*[.!]?\s*$'
+    english=bool(re.search(en,notes)); german=bool(re.search(de,notes))
+    if english and german:
+        fail('ambiguous_language','Bitte Deutsch oder Englisch im Sprachfeld eindeutig auswählen.')
+    if english: return 'en'
+    if german: return 'de'
+    return profile.get('preferences',{}).get('language','de')
+
+def effective_profile(profile,language):
+    # Do not mutate the persistent profile or invalidate pending address snapshots.
+    return {**profile,'preferences':{**profile.get('preferences',{}),'language':language}}
+
+def english_greeting(value):
+    raw=value.strip().rstrip(',').strip()
+    if not raw or raw.casefold() in ('sehr geehrte damen und herren','guten tag','hallo','dear hiring team'):
+        return 'Dear Hiring Team,'
+    if re.match(r'^Dear\s+',raw,re.I): return raw+','
+    m=re.match(r'^(?:Sehr geehrte Frau|Frau)\s+(.+)$',raw,re.I)
+    if m: return 'Dear Ms '+m[1]+','
+    m=re.match(r'^(?:Sehr geehrter Herr|Herr)\s+(.+)$',raw,re.I)
+    if m: return 'Dear Mr '+m[1]+','
+    raw=re.sub(r'^(?:Guten Tag|Hallo)\s+','',raw,flags=re.I)
+    return 'Dear '+raw+','
+
 def field_values(req,profile,research,title):
     p=profile.get('personal_information',{})
-    de=profile.get('preferences',{}).get('language','de')=='de'
+    de=application_language(req,profile)=='de'
     values={k:research_value(research,k) for k in ('company_name','company_street','company_postal_city','salutation')}
     if not values['salutation']: values['salutation']='Sehr geehrte Damen und Herren,' if de else 'Dear Hiring Team,'
     if req.company:
@@ -276,6 +307,7 @@ def field_values(req,profile,research,title):
     values['company_address']='\n'.join(filter(None,[values['company_street'],values['company_postal_city']]))
     values['company_recipient']='\n'.join((values['company_name'],values['company_address'])) if values['company_address'] else ''
     if req.salutation: values['salutation']=req.salutation.strip()
+    elif not de: values['salutation']=english_greeting(req.contact or values['salutation'])
     elif req.contact:
         raw=req.contact.rstrip(',').strip()
         if re.match(r'^(Sehr geehrte[r]?|Guten Tag|Hallo|Dear)\s',raw,re.I): values['salutation']=raw+','
@@ -283,10 +315,10 @@ def field_values(req,profile,research,title):
         elif re.match(r'^Frau\s+',raw,re.I): values['salutation']='Sehr geehrte '+raw+','
         elif re.match(r'^Herr\s+',raw,re.I): values['salutation']='Sehr geehrter '+raw+','
         else: values['salutation']='Guten Tag '+raw+','
-    values.update(job_title=subject(req.job_title.strip() or pdf_typographic_hyphens(title),de),date=format_date(de),applicant_name=' '.join(filter(None,[p.get('first_name'),p.get('last_name')])),applicant_email=p.get('email',''),applicant_phone=p.get('phone',''),applicant_address=p.get('address',''))
+    values.update(job_title=subject(req.job_title.strip() or pdf_typographic_hyphens(title),de),date=format_date(de),closing='Mit freundlichen Grüßen' if de else 'Kind regards,',applicant_name=' '.join(filter(None,[p.get('first_name'),p.get('last_name')])),applicant_email=p.get('email',''),applicant_phone=p.get('phone',''),applicant_address=p.get('address',''))
     return values
 
-FIELD_LABELS={'company_recipient':'Unternehmen + Anschrift','company_name':'Unternehmen','company_address':'Anschrift','company_street':'Straße / Hausnummer','company_postal_city':'PLZ / Ort','job_title':'Stellenbezeichnung','salutation':'Anrede','date':'Datum','applicant_name':'Name','applicant_email':'E-Mail','applicant_phone':'Telefon','applicant_address':'Adresse'}
+FIELD_LABELS={'company_recipient':'Unternehmen + Anschrift','company_name':'Unternehmen','company_address':'Anschrift','company_street':'Straße / Hausnummer','company_postal_city':'PLZ / Ort','job_title':'Stellenbezeichnung','salutation':'Anrede','closing':'Grußformel','date':'Datum','applicant_name':'Name','applicant_email':'E-Mail','applicant_phone':'Telefon','applicant_address':'Adresse'}
 
 def profile_missing_fields(cfg,profile):
     p=profile.get('personal_information',{})
@@ -317,7 +349,7 @@ def generate_application(req):
         fail('required_fields_missing','Vorlage unvollständig. Bitte dynamische Pflichtfelder zuordnen und speichern: '+', '.join(FIELD_LABELS[f] for f in missing)+'.',missing_fields=missing)
     if len(active)>200: fail('too_many_edits','Maximal 200 freigegebene Bereiche.')
     event('template_valid',active=len(active))
-    profile=get_profile(); event('profile_valid'); ai={r.block_id:r for r in active if r.mode in ('adapt','generate')}
+    profile=get_profile(); req=req.model_copy(update={'language':application_language(req,profile)}); event('profile_valid'); event('application_language',language=req.language); ai={r.block_id:r for r in active if r.mode in ('adapt','generate')}
     missing=profile_missing_fields(cfg,profile)
     if missing:
         event('profile_fields_missing',fields=','.join(missing))
@@ -333,8 +365,8 @@ def generate_application(req):
         role='introduction' if bid==first else 'closing' if re.match(r'^(?:über (?:die|eine) (?:gelegenheit|einladung)|ich freue mich (?:auf|über)|gerne (?:möchte|würde) ich|für ein persönliches gespräch|i look forward|i would welcome)',b['text'].strip(),re.I) else 'body'
         blocks.append(dict(block_id=bid,mode=r.mode,label=r.label,instruction=r.instruction,original_text=b['text'] if r.mode=='adapt' else '',section_role=role,section_index=position+1,section_count=len(ordered_ai),estimated_characters=min(20000,capacity,maximum),target_characters=target,max_characters=maximum,target_lines=b['line_count'],original_line_height=b['line_height'],paragraph_position='after_salutation' if bid==first else 'independent'))
     # Contact data goes to deterministic local fields, not the model as a separate profile object.
-    facts={k:v for k,v in profile.items() if k!='personal_information'}
-    payload=dict(version=1,action='generate',job=req.job.strip(),url=req.url,company=req.company,contact=req.contact,job_title=req.job_title,salutation=req.salutation,notes=req.notes,profile=facts,blocks=blocks)
+    facts={k:v for k,v in effective_profile(profile,req.language).items() if k!='personal_information'}
+    payload=dict(version=1,action='generate',job=req.job.strip(),url=req.url,company=req.company,contact=req.contact,job_title=req.job_title,salutation=req.salutation,notes=req.notes,language=req.language,profile=facts,blocks=blocks)
     event('blocks_requested',ids=','.join(ai) or '-')
     reply=call_n8n(payload)
     if reply.get('version')!=1 or reply.get('action')!='generate' or not isinstance(reply.get('research'),dict): fail('invalid_workflow_result','Unerwartetes Workflow-Antwortformat.',502)
@@ -352,7 +384,13 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
         event('address_required')
         return dict(ok=False,address_required=True,draft_id=draft_id,company=fields['company_name'],message='Keine vollständige Anschrift gefunden. Bitte manuell ergänzen. Die KI-Texte bleiben erhalten.')
     replacements={}; warnings=[]
-    language=profile.get('preferences',{}).get('language','de')
+    language=application_language(req,profile)
+    for bid,(_,block) in idx.items():
+        rule=next((r for r in active if r.block_id==bid),None)
+        if rule is not None and rule.mode!='manual': continue
+        text=(rule.manual_text if rule is not None else block['text']).strip()
+        if language=='en' and re.search(r'^(?:Mit freundlichen Grüßen|Viele Grüße|Beste Grüße|Sehr geehrte|Bewerbung als|Freundliche Grüße)\b',text,re.I):
+            warnings.append(f'{bid}: Fester deutscher Text bleibt unverändert. Bitte bei Bedarf in der Vorlage freigeben, Grußformel als dynamisches Feld zuordnen oder manuell übersetzen.')
     first=greeting_continuation(idx,active)
     def continuation(bid): return bid==first and fields['salutation'].rstrip().endswith(',')
     def normalized(bid,text):
@@ -416,7 +454,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             repair_research={k:research.get(k) for k in ('company_name','facts','company_insights','sources') if k in research}
             if req.company and research_value(research,'company_name').casefold()!=req.company.casefold():
                 repair_research={'company_name':fields['company_name'],'facts':[],'sources':[]}
-            context=dict(job=req.job.strip(),job_title=fields['job_title'],company=fields['company_name'],salutation=fields['salutation'],notes=req.notes,profile={k:v for k,v in profile.items() if k!='personal_information'},research=repair_research,block=dict(mode=ai[bid].mode,label=ai[bid].label,instruction=ai[bid].instruction),other_paragraphs=[{'block_id':other,'text':replacements[other]} for other in ai if other!=bid])
+            context=dict(job=req.job.strip(),job_title=fields['job_title'],company=fields['company_name'],salutation=fields['salutation'],notes=req.notes,profile={k:v for k,v in effective_profile(profile,language).items() if k!='personal_information'},research=repair_research,block=dict(mode=ai[bid].mode,label=ai[bid].label,instruction=ai[bid].instruction),other_paragraphs=[{'block_id':other,'text':replacements[other]} for other in ai if other!=bid])
             # Bound optional surrounding context; the current job and confirmed profile remain available.
             if len(json.dumps(context,ensure_ascii=False))>240000: context['other_paragraphs']=[]
             fix=call_n8n(dict(version=1,action='repair',block_id=bid,text=old,problem=problem,language=language,candidate_count=3,candidate_characters=repair_targets(count,suggested,problem['code']),context=context))
@@ -454,12 +492,12 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     if len(pdf)>MAX_PDF: fail('output_too_large','Die fertige PDF überschreitet 32 MiB.')
     sources=research.get('sources',[])
     sources=[s for s in sources if isinstance(s,str) and s.startswith('https://') and len(s)<=2000 and not invalid_chars(s)][:4] if isinstance(sources,list) else []
-    result=dict(ok=True,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=idx[r.block_id][1]['line_count'] if r.block_id in ai else next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
+    result=dict(ok=True,language=language,replacements=[dict(block_id=r.block_id,label=r.label or FIELD_LABELS.get(r.field) or r.block_id,mode=r.mode,text=replacements[r.block_id],page=idx[r.block_id][1]['page'],target_lines=idx[r.block_id][1]['line_count'] if r.block_id in ai else next((x['lines'] for x in report if x['block_id']==r.block_id),idx[r.block_id][1]['line_count'])) for r in active],sources=sources,warnings=warnings,company=fields['company_name'],repair_attempts=attempts,layout=report)
     mail_fields={k:fields[k] for k in ('job_title','salutation','company_name','applicant_name')}
     set_layout_status(result)
     result['email']=result_email(mail_fields,language)
     draft_id=uuid4().hex
-    draft=dict(context=dict(job=req.job.strip(),notes=req.notes,profile={k:v for k,v in profile.items() if k!='personal_information'},research={k:research.get(k) for k in ('company_name','facts','company_insights','sources') if k in research} if not req.company or research_value(research,'company_name').casefold()==req.company.casefold() else {'company_name':fields['company_name'],'facts':[],'sources':[]}),mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
+    draft=dict(context=dict(job=req.job.strip(),notes=req.notes,profile={k:v for k,v in effective_profile(profile,language).items() if k!='personal_information'},research={k:research.get(k) for k in ('company_name','facts','company_insights','sources') if k in research} if not req.company or research_value(research,'company_name').casefold()==req.company.casefold() else {'company_name':fields['company_name'],'facts':[],'sources':[]}),mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
     RESULTS.clear()
     RESULTS[draft_id]=draft
     return result_response(draft)

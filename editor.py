@@ -9,7 +9,7 @@ import pymupdf as pdf
 from pdf_engine import analyze, render, open_pdf, PDFError, areas_conflict
 
 router=APIRouter(prefix='/editor')
-FIELDS=('company_name','company_address','company_recipient','company_street','company_postal_city','job_title','salutation','date','applicant_name','applicant_email','applicant_phone','applicant_address')
+FIELDS=('company_name','company_address','company_recipient','company_street','company_postal_city','job_title','salutation','closing','date','applicant_name','applicant_email','applicant_phone','applicant_address')
 # Legacy split mappings remain usable; new templates use one address block.
 REQUIRED_FIELDS=('company_name','company_address','job_title','salutation','date')
 

@@ -79,4 +79,24 @@ check('Unternehmensrecherche, persönliche Passung und globaler Absatzvergleich'
  assert.match(review.input[0].content,/GLOBALER REDAKTIONELLER VERGLEICH/);
  assert.deepEqual(JSON.parse(review.input[1].content).research.company_insights,[insights[0]]);
 });
+check('Explizite Dokumentsprache und globale Hinweise bleiben in allen KI-Schritten erhalten',()=>{
+ const q={...p,language:'en',notes:'Anschreiben in Englisch verfassen. Keine Hobbys erwähnen.'};
+ run('Auftrag validieren',{body:q});
+ const prepared=run('Dynamischen Schreibauftrag vorbereiten',{research:r});
+ const input=JSON.parse(prepared.apiBody.input[1].content);
+ assert.equal(input.language,'en');
+ assert.equal(input.notes,q.notes);
+ assert.equal(prepared.research.salutation,'Dear Ms Beispiel,');
+ assert.match(prepared.apiBody.input[0].content,/VERBINDLICHE GESAMTVORGABEN/);
+ const draft=run('Generierung validieren',reply({job_title:'Assistant',blocks:{'p1-b006':'I work with Excel.'}}));
+ const review=run('Inhaltliche Qualitätsprüfung vorbereiten',draft).apiBody;
+ assert.equal(JSON.parse(review.input[1].content).language,'en');
+ assert.equal(JSON.parse(review.input[1].content).notes,q.notes);
+ assert.match(review.input[0].content,/VERBINDLICHE GESAMTVORGABEN/);
+ const repair=run('Auftrag validieren',{body:{version:1,action:'repair',language:'en',block_id:'p1-b006',text:'A long sentence',problem:{block_id:'p1-b006',code:'overflow'},context:{notes:q.notes}}});
+ const request=run('Gezielte Layout-Kürzung vorbereiten',repair).apiBody;
+ assert.equal(JSON.parse(request.input[1].content).language,'en');
+ assert.equal(JSON.parse(request.input[1].content).context.notes,q.notes);
+ assert.match(request.input[0].content,/VERBINDLICHE GESAMTVORGABEN/);
+});
 console.log(`${count} Workflow-Tests bestanden (simulierte OpenAI-Antworten; kein n8n-Live-Import).`);

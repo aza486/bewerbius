@@ -503,3 +503,53 @@ def test_regenerate_only_unresolved_block(setup,monkeypatch):
     assert calls[-1]['regenerate'] and calls[-1]['block_id']==BID and calls[-1]['context']['job']==p['job']
     assert {x['block_id']:x['text'] for x in v['replacements'] if x['block_id']!=BID}=={x['block_id']:x['text'] for x in out['replacements'] if x['block_id']!=BID}
     assert c.post(url,json=req).status_code==409
+
+
+@pytest.mark.parametrize('notes,choice,default,expected', [
+    ('Anschreiben in Englisch verfassen','auto','de','en'),
+    ('in englisch','auto','de','en'),
+    ('Bitte auf Deutsch schreiben','auto','en','de'),
+    ('Englischkenntnisse hervorheben','auto','de','de'),
+    ('Keine Hobbys erwähnen','auto','en','en'),
+    ('Anschreiben in Englisch verfassen','de','en','de'),
+    ('','en','de','en'),
+])
+def test_application_language_is_resolved_once(setup,notes,choice,default,expected):
+    _,p,_=setup
+    req=app.Application.model_validate({**p,'notes':notes,'language':choice})
+    profile={**EXAMPLE,'preferences':{**EXAMPLE['preferences'],'language':default}}
+    assert app.application_language(req,profile)==expected
+    effective=app.effective_profile(profile,expected)
+    assert effective['preferences']['language']==expected
+    assert profile['preferences']['language']==default
+
+def test_english_dynamic_fields_and_profile_unchanged(setup,monkeypatch):
+    c,p,_=setup
+    req=app.Application.model_validate({**p,'notes':'Anschreiben in Englisch verfassen','contact':'Frau Beispiel'})
+    fields=app.field_values(req,EXAMPLE,RESEARCH,'Developer')
+    assert fields['salutation']=='Dear Ms Beispiel,'
+    assert fields['closing']=='Kind regards,'
+    assert fields['job_title']=='Developer'
+    assert fields['date']==app.format_date(False)
+    assert c.get('/profiles/current').json()['preferences']['language']=='de'
+
+def test_english_workflow_payload_and_repair_instructions(setup,monkeypatch):
+    c,p,_=setup
+    calls=[]
+    def fake(payload):
+        calls.append(payload)
+        # Intercept the request; this test is about propagation, not translation quality.
+        if payload['action']=='generate':
+            return {**response('A long text '*200),'job_title':'Developer'}
+        return {'version':1,'action':'repair','blocks':[{'block_id':BID,'text':TEXT}]}
+    monkeypatch.setattr(app,'call_n8n',fake)
+    # Rendering is independently tested; stop after the request so that existing
+    # German fixture fonts and exact line budgets do not obscure this test.
+    monkeypatch.setattr(app,'finish_application',lambda req,*args: {'language':req.language})
+    r=generate(c,{**p,'notes':'In Englisch verfassen. Keine Hobbys erwähnen.'})
+    assert r.status_code==200,r.text[:300]
+    assert r.json()['language']=='en'
+    assert calls[0]['language']=='en'
+    assert calls[0]['profile']['preferences']['language']=='en'
+    assert calls[0]['notes']=='In Englisch verfassen. Keine Hobbys erwähnen.'
+    assert c.get('/profiles/current').json()['preferences']['language']=='de'
