@@ -67,3 +67,16 @@ def test_profile_is_independent_of_template_delete(tmp_path,monkeypatch):
     a=c.post('/analyze',content=(ROOT/'examples/demo.pdf').read_bytes()).json()
     tid=a['template_id']; assert c.delete('/templates/'+tid).status_code==200
     assert c.get('/profiles/current').json()==saved
+
+
+def test_optional_personal_interests_and_values(tmp_path,monkeypatch):
+    c=client(tmp_path,monkeypatch)
+    old=c.put('/profiles/current',json={'skills':[{'name':'Python'}]}).json()
+    assert old['hobbies']==old['interests']==old['values']==[]
+    new={**old,'hobbies':['Radfahren'],'interests':['Technik'],'values':['Nachvollziehbare Lösungen entwickeln']}
+    r=c.put('/profiles/current',json=new)
+    assert r.status_code==200,r.text
+    assert c.get('/profiles/current').json()==r.json()
+    assert r.json()['skills']==old['skills']
+    assert c.put('/profiles/current',json={**new,'hobbies':[' ']}).status_code==422
+    assert c.get('/profiles/current').json()==r.json()

@@ -109,3 +109,7 @@ Die Projektlizenz und die Lizenzanforderungen der Abhängigkeiten werden vor ein
 ---
 
 Entwickelt von [aza486](https://github.com/aza486).
+
+### Persönliche Passung und Unternehmensrecherche (Workflow v1.9)
+
+Das optionale Profil enthält nun `hobbies`, `interests` und `values` als Textlisten. Bestehende Profile bleiben kompatibel; fehlende Listen sind leer. Nur bestätigte Angaben mit echtem Stellen- oder Unternehmensbezug verwenden, keine erzwungenen Hobbybezüge. Die Recherche erfasst konkrete Unternehmensaspekte mit Quellen-URLs zusätzlich zur Anschrift. Der Schreibauftrag plant alle Absätze gemeinsam; die redaktionelle Prüfung vergleicht Aussagen absatzübergreifend, und Layoutkorrekturen berücksichtigen die übrigen KI-Absätze. Wie bisher bleiben gesperrte Absätze unverändert. Persönliche Informationen werden beim Erstellen mit dem freigegebenen Profil an n8n/OpenAI übermittelt, nicht bei der öffentlichen Unternehmensrecherche. Prüfe die Ergebnisse und Quellen vor dem Versand. Die Anzahl der HTTP-Nodes und Credentials ändert sich nicht.

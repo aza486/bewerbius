@@ -34,6 +34,9 @@
     group('Projekte',value.projects,x=>[x.name,[x.role,states[x.status],x.url].filter(Boolean).join(' · '),desc(x),x.technologies]);
     group('Zertifikate',value.certifications,x=>[x.name,[x.issuer,x.date].filter(Boolean).join(' · ')]);
     group('Sprachen',value.languages,x=>[x.name,levels[x.level]||x.level]);
+    group('Hobbys',value.hobbies||[],x=>[x]);
+    group('Interessen',value.interests||[],x=>[x]);
+    group('Werte und Arbeitsüberzeugungen',value.values||[],x=>[x]);
     group('Schreibpräferenzen',[value.preferences],x=>[x.language==='de'?'Deutsch':'Englisch','Keine erfundene Erfahrung',x.writing_style]);
   }
   async function runProfile(fn){if(profileBusy)return;profileBusy=true;for(const id of ['profileSave','profileValidate','profileDelete','profileExport','profileFile','profileEmpty','profileExample','profileSchema','profilePrompt'])el(id).disabled=true;txt.readOnly=true;try{await fn();}catch(e){status(e.message,'error');}finally{profileBusy=false;txt.readOnly=false;for(const id of ['profileSave','profileValidate','profileDelete','profileExport','profileFile','profileEmpty','profileExample','profileSchema','profilePrompt'])el(id).disabled=false;}}

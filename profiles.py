@@ -82,6 +82,9 @@ class Profile(Record):
     projects: list[Project] = Field(default_factory=list, max_length=100)
     certifications: list[Certificate] = Field(default_factory=list, max_length=100)
     languages: list[Language] = Field(default_factory=list, max_length=50)
+    hobbies: list[Short] = Field(default_factory=list, max_length=50)
+    interests: list[Short] = Field(default_factory=list, max_length=50)
+    values: list[Long] = Field(default_factory=list, max_length=30)
     preferences: Preferences = Field(default_factory=Preferences)
 
 

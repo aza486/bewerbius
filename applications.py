@@ -413,7 +413,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
             history.setdefault(bid,[]).append({'actual_lines':actual,'characters':count,'code':problem['code']})
             problem={**problem,'target_lines':lines,'target_characters':target,'suggested_characters':suggested,'actual_characters':count,'attempt':per_block.get(bid,0)+1,'previous_measurements':history[bid][-12:],'paragraph_position':'after_salutation' if continuation(bid) else 'independent'}
             event('paragraph_repair',block=bid,attempt=problem['attempt'],actual_lines=actual,target_lines=lines,actual_characters=count,suggested_characters=suggested)
-            repair_research={k:research.get(k) for k in ('company_name','facts','sources') if k in research}
+            repair_research={k:research.get(k) for k in ('company_name','facts','company_insights','sources') if k in research}
             if req.company and research_value(research,'company_name').casefold()!=req.company.casefold():
                 repair_research={'company_name':fields['company_name'],'facts':[],'sources':[]}
             context=dict(job=req.job.strip(),job_title=fields['job_title'],company=fields['company_name'],salutation=fields['salutation'],notes=req.notes,profile={k:v for k,v in profile.items() if k!='personal_information'},research=repair_research,block=dict(mode=ai[bid].mode,label=ai[bid].label,instruction=ai[bid].instruction),other_paragraphs=[{'block_id':other,'text':replacements[other]} for other in ai if other!=bid])
@@ -459,7 +459,7 @@ def finish_application(req,data,cfg,idx,active,profile,ai,research,title,texts):
     set_layout_status(result)
     result['email']=result_email(mail_fields,language)
     draft_id=uuid4().hex
-    draft=dict(context=dict(job=req.job.strip(),notes=req.notes,profile={k:v for k,v in profile.items() if k!='personal_information'},research={k:research.get(k) for k in ('company_name','facts','sources') if k in research} if not req.company or research_value(research,'company_name').casefold()==req.company.casefold() else {'company_name':fields['company_name'],'facts':[],'sources':[]}),mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
+    draft=dict(context=dict(job=req.job.strip(),notes=req.notes,profile={k:v for k,v in profile.items() if k!='personal_information'},research={k:research.get(k) for k in ('company_name','facts','company_insights','sources') if k in research} if not req.company or research_value(research,'company_name').casefold()==req.company.casefold() else {'company_name':fields['company_name'],'facts':[],'sources':[]}),mail_fields=mail_fields,language=language,id=draft_id,revision=0,updated=time.monotonic(),original=data,idx=idx,rules=active,ai=set(ai),splits=cfg.splits,pdf=pdf,result=result)
     RESULTS.clear()
     RESULTS[draft_id]=draft
     return result_response(draft)

@@ -12,6 +12,9 @@ Struktur:
   "projects": [],
   "certifications": [],
   "languages": [],
+  "hobbies": [],
+  "interests": [],
+  "values": [],
   "preferences": {"language":"de","invent_experience":false}
 }
 
@@ -24,6 +27,9 @@ Erlaubte Felder pro Abschnitt (nur die genannten Schlüssel verwenden):
 - projects: name (Pflicht), description, role, status (planned/ongoing/completed/unspecified), technologies und achievements (Listen aus Texten), url.
 - certifications: name (Pflicht), issuer, date.
 - languages: name (Pflicht), level (A1/A2/B1/B2/C1/C2/native/unspecified).
+- hobbies: bestätigte Freizeitaktivitäten als Liste aus kurzen Texten (optional; keine erfundenen Hobbys).
+- interests: bestätigte fachliche und persönliche Interessen als Liste aus kurzen Texten.
+- values: bestätigte persönliche Werte, Motivation und Arbeitsüberzeugungen als Liste aus Texten. Nicht aus Hobbys auf Charaktereigenschaften schließen; keine Werte erfinden.
 - preferences: language (de/en), writing_style (Text), invent_experience (immer false).
 
-Datumsfelder nur als YYYY oder YYYY-MM; wenn nicht bekannt, weglassen. Nicht zutreffende optionale Felder weglassen. Listen enthalten Objekte (technologies/achievements enthalten Texte). Keine zusätzlichen Schlüssel oder Platzhalterdaten. Verwende die tatsächlich bestätigten Angaben. Ich überprüfe das Ergebnis vor dem Import.
+Datumsfelder nur als YYYY oder YYYY-MM; wenn nicht bekannt, weglassen. Nicht zutreffende optionale Felder weglassen. Listen enthalten Objekte (technologies/achievements/hobbies/interests/values enthalten Texte). Persönliche Angaben sollen nur bei echtem Bezug zur Stelle oder zum Unternehmen in Bewerbungen einfließen. Keine zusätzlichen Schlüssel oder Platzhalterdaten. Verwende die tatsächlich bestätigten Angaben. Ich überprüfe das Ergebnis vor dem Import.

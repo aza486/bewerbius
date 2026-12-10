@@ -60,4 +60,23 @@ check('Qualitätsprüfung ist im Erfolgspfad und bei leeren Blöcken überspring
  assert.equal(w.connections['Qualitätsprüfung validieren'].main[0][0].node,'JSON an Bewerbius zurückgeben');
 });
 
+check('Unternehmensrecherche, persönliche Passung und globaler Absatzvergleich',()=>{
+ const q={...p,profile:{...p.profile,hobbies:['Radfahren'],interests:['Technik'],values:['Verantwortungsvoller KI-Einsatz']}};
+ run('Auftrag validieren',{body:q});
+ const search=run('Eingabe und Rechercheauftrag',run('Recherche-Eingabe',q)).apiBody;
+ assert(search.text.format.schema.properties.company_insights);
+ assert.match(search.input[0].content,/ZWEITER RECHERCHEAUFTRAG/);
+ assert(!JSON.stringify(search).includes('Radfahren'));
+ const insights=[{topic:'KI-Verantwortung',observation:'Menschliche Prüfung bei hohen Risiken',source:r.sources[0]},{topic:'Nicht belegt',observation:'Unbekannt',source:'https://other.invalid'}];
+ const researched=run('Recherche auswerten + Quellen sichern',reply({...r,company_insights:insights}));
+ assert.deepEqual(researched.research.company_insights,[insights[0]]);
+ const finalized=run('Firmendaten finalisieren',researched);
+ const prepared=run('Dynamischen Schreibauftrag vorbereiten',finalized).apiBody;
+ assert.match(prepared.input[0].content,/ZUSAMMENHÄNGENDEN TEXT/);
+ assert.deepEqual(JSON.parse(prepared.input[1].content).profile.hobbies,['Radfahren']);
+ const draft=run('Generierung validieren',reply({job_title:'Büroassistenz',blocks:{'p1-b006':'Ich arbeite mit Excel.'}}));
+ const review=run('Inhaltliche Qualitätsprüfung vorbereiten',draft).apiBody;
+ assert.match(review.input[0].content,/GLOBALER REDAKTIONELLER VERGLEICH/);
+ assert.deepEqual(JSON.parse(review.input[1].content).research.company_insights,[insights[0]]);
+});
 console.log(`${count} Workflow-Tests bestanden (simulierte OpenAI-Antworten; kein n8n-Live-Import).`);

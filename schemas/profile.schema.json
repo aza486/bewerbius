@@ -598,6 +598,36 @@
     },
     "preferences": {
       "$ref": "#/$defs/Preferences"
+    },
+    "hobbies": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Hobbies",
+      "type": "array"
+    },
+    "interests": {
+      "items": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Interests",
+      "type": "array"
+    },
+    "values": {
+      "items": {
+        "maxLength": 4000,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Values",
+      "type": "array"
     }
   },
   "title": "Profile",
