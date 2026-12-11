@@ -1,0 +1,21 @@
+/* Onboarding only; avoid changing existing editor, review and font dialogs. */
+.onboarding-info-button{padding:6px 12px;font-size:12px;border-color:var(--line,#313944)}
+dialog.onboarding-dialog{box-sizing:border-box;width:min(560px,calc(100vw - 28px));max-width:100%;max-height:calc(100vh - 28px);margin:auto;padding:0;border:1px solid var(--line,#313944);border-radius:14px;background:var(--panel,#1a2028);color:var(--ink,#eef1f4);box-shadow:0 24px 80px #0007;overflow:auto}
+dialog.onboarding-dialog::backdrop{background:#080b10b8;backdrop-filter:blur(3px)}
+.onboarding-dialog .onboarding-head,.onboarding-dialog .onboarding-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 24px}
+.onboarding-dialog .onboarding-head{align-items:flex-start;border-bottom:1px solid var(--line,#313944)}
+.onboarding-dialog .onboarding-head h2{font-size:clamp(20px,4vw,25px);line-height:1.2;margin-top:8px;letter-spacing:-.4px}
+.onboarding-dialog .onboarding-body{padding:24px;display:grid;gap:16px;line-height:1.6}
+.onboarding-dialog .onboarding-body h3{margin:8px 0 0;font-size:15px}
+.onboarding-dialog .onboarding-counter{color:var(--muted,#a1acb9);font-size:12px;font-weight:650;letter-spacing:.04em}
+.onboarding-dialog progress{width:100%;height:6px;appearance:none;border:0;border-radius:20px;background:var(--line,#313944);color:#ff3319;overflow:hidden}
+.onboarding-dialog progress::-webkit-progress-bar{background:var(--line,#313944)}
+.onboarding-dialog progress::-webkit-progress-value{background:#ff3319}
+.onboarding-dialog progress::-moz-progress-bar{background:#ff3319}
+.onboarding-dialog .onboarding-note{padding:14px 16px;border:1px solid var(--line,#313944);border-radius:8px;background:var(--bg,#11151b);color:var(--muted,#a1acb9);font-size:13px}
+.onboarding-dialog .onboarding-footer{border-top:1px solid var(--line,#313944)}
+.onboarding-dialog .onboarding-footer .primary{margin-left:auto;background:#ff3319;border-color:#ff3319;color:white}
+.onboarding-dialog .onboarding-footer .primary:hover{background:#e82c14}
+.onboarding-dialog a{color:var(--ink,#eef1f4);text-underline-offset:3px;overflow-wrap:anywhere}
+.onboarding-dialog button:focus-visible,.onboarding-dialog a:focus-visible,.onboarding-info-button:focus-visible{outline:2px solid #ff3319;outline-offset:3px}
+@media(max-width:600px){.onboarding-dialog .onboarding-head,.onboarding-dialog .onboarding-footer,.onboarding-dialog .onboarding-body{padding:16px}.release-brand .onboarding-info-button{padding:5px 8px}.release-brand:has(.onboarding-info-button){gap:6px}.release-brand:has(.onboarding-info-button) .version{display:none}}
