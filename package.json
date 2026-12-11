@@ -1,0 +1,8 @@
+{
+  "name": "bewerbius-dev-preview",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev-preview.cjs",
+    "test:guides": "node --test tests/test_onboarding_ui.cjs tests/test_editor_guide.cjs"
+  }
+}
