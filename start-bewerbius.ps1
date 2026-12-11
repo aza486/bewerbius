@@ -6,8 +6,10 @@ try {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
         throw 'Docker fehlt. Installiere Docker Desktop: https://www.docker.com/products/docker-desktop/ und starte es mit WSL 2.'
     }
-    & docker compose version --short
-    if ($LASTEXITCODE -ne 0) { throw 'Docker Compose fehlt. Aktualisiere Docker Desktop.' }
+    try {
+        & docker compose version --short
+        if ($LASTEXITCODE -ne 0) { throw 'Compose not available' }
+    } catch { throw 'Docker Compose fehlt. Aktualisiere Docker Desktop.' }
     if ($env:DOCKER_HOST -or $env:DOCKER_CONTEXT) {
         throw 'Docker-Host ist manuell gesetzt. Verwende fuer diese lokale Installation den lokalen Docker-Desktop-Kontext.'
     }
@@ -15,10 +17,10 @@ try {
     if ($LASTEXITCODE -ne 0 -or "$endpoint" -notlike 'npipe://*') {
         throw 'Kein lokaler Windows-Docker-Kontext. Docker Desktop starten und den Linux-Kontext auswaehlen.'
     }
-    $osType = & docker info --format '{{.OSType}}'
-    if ($LASTEXITCODE -ne 0 -or "$osType" -ne 'linux') {
-        throw 'Docker Engine nicht erreichbar oder Windows-Container aktiv. Docker Desktop starten, WSL 2 aktualisieren und Linux-Container verwenden.'
-    }
+    try {
+        $osType = & docker info --format '{{.OSType}}'
+        if ($LASTEXITCODE -ne 0 -or "$osType" -ne 'linux') { throw 'Engine unavailable' }
+    } catch { throw 'Docker Engine nicht erreichbar oder Windows-Container aktiv. Docker Desktop starten, WSL 2 aktualisieren und Linux-Container verwenden.' }
     foreach ($required in @('compose.standalone.yml','Dockerfile','setup-dev.ps1','workflows/setup-owner.cjs','workflows/bewerbius-v1.json','workflows/check-webhook.py','web/index.html')) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
             throw "Projektdatei fehlt: $required. Bewerbius vollstaendig entpacken oder auschecken."
@@ -38,8 +40,11 @@ try {
     $file = '.env.standalone'
     if (-not (Test-Path -LiteralPath $file)) {
         # Create once; never rotate a key while its database volume exists.
-        $existing = & docker volume inspect bewerbius_n8n_data --format '{{.Name}}' 2>$null
-        if ($LASTEXITCODE -eq 0) { throw 'n8n-Datenvolume existiert bereits, aber die Konfiguration fehlt. Originale .env.standalone wiederherstellen, nicht neu erzeugen.' }
+        $volumes = @(& docker volume ls --format '{{.Name}}')
+        if ($LASTEXITCODE -ne 0) { throw 'Docker-Datenvolumes konnten nicht geprueft werden.' }
+        if ($volumes -contains 'bewerbius_n8n_data' -or $volumes -contains 'bewerbius_templates') {
+            throw 'Datenvolume existiert bereits, aber die Konfiguration fehlt. Originale .env.standalone wiederherstellen, nicht neu erzeugen.'
+        }
         @(
             'BEWERBIUS_PORT=18084'
             'BEWERBIUS_N8N_PORT=15679'
