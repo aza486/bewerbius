@@ -5,13 +5,21 @@ import time
 import urllib.error
 import urllib.request
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
 def probe(auth):
     headers = {"Content-Type": "application/json"}
     if auth:
         headers["X-Bewerbius-Token"] = os.environ["BEWERBIUS_WEBHOOK_TOKEN"]
-    req = urllib.request.Request(os.environ["BEWERBIUS_N8N_URL"], data=b"{}", headers=headers)
+    url = os.environ.get("BEWERBIUS_N8N_URL")
+    if url != "http://n8n:5678/webhook/bewerbius-v1":
+        print("Unexpected standalone webhook URL.")
+        return 1, b""
+    req = urllib.request.Request(url, data=b"{}", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=5) as response:
             return response.status, response.read(65536)
     except urllib.error.HTTPError as error:
         return error.code, error.read(65536)
