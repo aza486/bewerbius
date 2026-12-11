@@ -1,0 +1,29 @@
+/* Contextual tutorial: isolated styles, no changes to PDF overlay geometry. */
+.editor-guide-help{border-radius:50%;width:30px;height:30px;min-width:30px;padding:0;line-height:1;font-size:19px;color:var(--ink);border-color:var(--line);margin-left:auto}
+.editor-guide-help:hover{color:#ff755f;border-color:#ff755f}
+.editor-guide-bubble{position:relative;display:grid;gap:12px;margin:12px 0 16px;padding:16px;border:1px solid #ff654f;border-radius:10px;background:var(--panel,#1a2028);box-shadow:0 6px 20px #0005;color:var(--ink);min-width:0;scroll-margin-top:16px}
+.editor-guide-bubble::before{content:'';position:absolute;top:-7px;left:26px;width:12px;height:12px;transform:rotate(45deg);border-top:1px solid #ff654f;border-left:1px solid #ff654f;background:var(--panel,#1a2028)}
+.editor-guide-highlight{outline:2px solid #ff654f!important;outline-offset:3px}
+.editor-guide-top,.editor-guide-footer,.editor-guide-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.editor-guide-counter{font-size:10px;font-weight:650;letter-spacing:1.2px;color:#ff8b79}
+.editor-guide-top button,.editor-guide-footer button{font-size:12px;padding:6px 10px}
+.editor-guide-bubble h3{margin:0;font-size:19px;line-height:1.3}
+.editor-guide-content{display:grid;gap:12px}
+.editor-guide-definitions{display:grid;grid-template-columns:minmax(0,1fr);margin:0;gap:3px}
+.editor-guide-definitions dt{font-weight:650;margin-top:8px;color:var(--ink);font-size:13px}
+.editor-guide-definitions dd{margin:0 0 3px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.editor-guide-mode{display:flex;align-items:center;gap:8px}
+.editor-guide-mode::before{content:'';width:9px;height:9px;flex:none;border-radius:3px;background:var(--mode,var(--locked))}
+.editor-guide-note{padding:10px 12px;border:1px solid var(--line);background:var(--bg);border-radius:6px;font-size:12px;color:var(--muted);line-height:1.5}
+.editor-guide-footer .primary{margin-left:auto;background:#ff3319;border-color:#ff3319;color:white}
+.editor-guide-footer .primary:hover{background:#e82c14}
+.editor-guide-bubble button:focus-visible,.editor-guide-dialog button:focus-visible,.editor-guide-help:focus-visible{outline:2px solid #ff8b79;outline-offset:3px}
+dialog.editor-guide-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 28px));max-width:100%;max-height:calc(100vh - 28px);margin:auto;padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;overflow:auto;box-shadow:0 24px 80px #0007}
+dialog.editor-guide-dialog::backdrop{background:#080b10b8}
+.editor-guide-dialog-head{position:sticky;top:0;padding:16px 20px;background:var(--panel);border-bottom:1px solid var(--line);z-index:1}
+.editor-guide-dialog-head h2{font-size:20px}
+.editor-guide-dialog-body{padding:20px;display:grid;gap:13px}
+.editor-guide-dialog-body h3{font-size:15px;margin:8px 0 0}
+.editor-guide-dialog .editor-guide-footer{position:sticky;bottom:0;padding:14px 20px;border-top:1px solid var(--line);background:var(--panel)}
+@media(min-width:660px){.editor-guide-dialog .editor-guide-definitions{grid-template-columns: minmax(135px, .7fr) minmax(0, 1.8fr);gap:10px 16px;align-items:start}.editor-guide-dialog .editor-guide-definitions dt,.editor-guide-dialog .editor-guide-definitions dd{margin:0}}
+@media(max-width:650px){.editor-guide-bubble{padding:12px}.editor-guide-dialog-head,.editor-guide-dialog-body{padding:14px}.editor-guide-dialog-head h2{font-size:17px}}
