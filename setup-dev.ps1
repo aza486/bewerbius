@@ -1,13 +1,17 @@
 # Development-only bootstrap for the dedicated Compose project.
 # Run from the repository with: powershell -NoProfile -File .\setup-dev.ps1
+param(
+    [ValidateSet('bewerbius-dev','bewerbius')][string]$ProjectName = 'bewerbius-dev',
+    [ValidateSet('.env','.env.standalone')][string]$EnvFile = '.env'
+)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    if (-not (Test-Path .env)) { throw 'Create the local .env first.' }
-    $lines = @(Get-Content .env | Where-Object { $_ -match '^BEWERBIUS_WEBHOOK_TOKEN=[a-f0-9]{64}$' })
+    if (-not (Test-Path -LiteralPath $EnvFile)) { throw 'Create the local .env first.' }
+    $lines = @(Get-Content -LiteralPath $EnvFile | Where-Object { $_ -match '^BEWERBIUS_WEBHOOK_TOKEN=[a-f0-9]{64}$' })
     if ($lines.Count -ne 1) { throw 'Expected one generated BEWERBIUS_WEBHOOK_TOKEN in .env.' }
     $token = $lines[0].Substring('BEWERBIUS_WEBHOOK_TOKEN='.Length)
-    $compose = @('compose','-p','bewerbius-dev','--env-file','.env','-f','compose.standalone.yml')
+    $compose = @('compose','-p',$ProjectName,'--env-file',$EnvFile,'-f','compose.standalone.yml')
     $secure = Read-Host 'OpenAI API key' -AsSecureString
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try {
