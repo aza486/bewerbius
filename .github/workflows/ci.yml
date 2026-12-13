@@ -1,0 +1,71 @@
+name: Bewerbius CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/editor-tutorial
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bewerbius-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BEWERBIUS_N8N_URL: ""
+      BEWERBIUS_WEBHOOK_TOKEN: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install system PDF and font dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils fonts-liberation fonts-dejavu-core fonts-dejavu-extra fonts-noto-core fonts-lato fonts-crosextra-carlito fonts-crosextra-caladea
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt pytest httpx
+      - name: Python tests
+        run: python -m pytest -q
+      - name: Workflow and onboarding tests
+        run: npm test
+      - name: Check JavaScript syntax
+        run: |
+          for f in web/*.js scripts/*.cjs workflows/*.cjs; do node --check "$f"; done
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build local PDF engine
+        run: docker build -t bewerbius-ci .
+      - name: Smoke-test isolated container (no AI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name bewerbius-ci --read-only --tmpfs /tmp -v /app/data --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:18084:8020 -e BEWERBIUS_N8N_URL= -e BEWERBIUS_WEBHOOK_TOKEN= bewerbius-ci
+          trap 'docker logs --tail 100 bewerbius-ci; docker rm -f -v bewerbius-ci' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:18084/health; then break; fi
+            sleep 1
+          done
+          python3 smoke_test.py --url http://127.0.0.1:18084 --output /tmp/bewerbius-ci.pdf

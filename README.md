@@ -2,14 +2,16 @@
 
 ![Bewerbius – Bewerbung in Rekordzeit](docs/screenshots/cover.webp)
 
-> **Work in Progress · Phase 4 · v0.4.8 (Entwicklungsstand)**
+> **v0.5.0-rc.1 · Release Candidate · Phase 4**
 >
-> Bewerbius befindet sich in aktiver Entwicklung. Die Dokumentation wird mit den kommenden Releases vervollständigt. Lebenslaufgenerierung und eine vollständig geführte Installation sind noch nicht verfügbar.
+> Die Windows-Komplettinstallation und die Editor-Einführung wurden im privaten Entwicklungstest erprobt. Die öffentliche Freigabe steht noch aus (Lizenzentscheidung, abschließende Tests und Release-Abnahme). Lebenslaufoptimierung ist noch nicht verfügbar.
 
 Bewerbius ist eine lokal betriebene Anwendung für individuelle KI-gestützte Bewerbungsanschreiben. Statt ein generisches Dokument zu erzeugen, verwendet Bewerbius eine eigene PDF-Vorlage, ein strukturiertes Kompetenzprofil und eine Stellenanzeige. Ziel ist es, die Inhalte auf die Stelle abzustimmen und das vorhandene Design zu erhalten.
 
 ## Funktionen
 
+- Geführter Windows-Starter mit Prüfung der Voraussetzungen, automatischer lokaler n8n-Kontoerstellung und optionaler KI-Einrichtung.
+- Einführung beim ersten Aufruf, kontextbezogene Editor-Sprechblasen beim ersten Anschreiben-Import und jederzeit erreichbare Werkzeughilfe.
 - Import textbasierter PDF-Vorlagen mit automatischer Textblockerkennung.
 - Lokale Schriftbibliothek mit frei verfügbaren Systemschriften (Liberation, DejaVu, Noto, Lato, Carlito, Caladea) und dauerhaftem TTF/OTF-Upload. Originalschrift zuerst, dann passende lokale Schrift; andere Schriften nur bei erlaubtem Fallback.
 - Visueller Vorlageneditor mit Drag & Drop, dynamischen Feldern, kombinierten Empfängerfeldern und manueller Aufteilung an Zeilengrenzen.
@@ -52,45 +54,64 @@ flowchart LR
 
 **Tech Stack:** Python, FastAPI, Pydantic, PyMuPDF, Poppler, JavaScript, HTML, CSS, Docker Compose, n8n und OpenAI.
 
+## Installation (Windows)
+
+Für die lokale Einzelplatzinstallation brauchst du Docker Desktop mit WSL 2 und Linux-Containern, einen Internetzugang zum erstmaligen Laden der Abhängigkeiten sowie für KI-Funktionen einen eigenen OpenAI-API-Key mit API-Abrechnung. Python, Node.js und ein separates n8n müssen nicht auf dem PC installiert werden.
+
+1. Vollständiges Bewerbius-Repository auschecken oder einen vertrauenswürdigen Release-Quellcode entpacken. Der Release-Kandidat ist noch nicht zur regulären Nutzung freigegeben.
+2. Docker Desktop starten.
+3. `Start-Bewerbius.cmd` öffnen. Die Systemvoraussetzungen werden geprüft und die lokalen Container eingerichtet.
+4. Bei Bedarf die KI-Einrichtung bestätigen und den OpenAI-API-Key verdeckt im Terminal eingeben. Die Einrichtung lässt sich überspringen und später nachholen.
+5. Bewerbius öffnet sich unter [http://localhost:18084](http://localhost:18084). Beim ersten Aufruf erscheint die Einführung.
+
+Die genaue Anleitung einschließlich Updates, Datensicherung, Fehlerbehebung und vorhandener Installationen steht in [Installation und Betrieb](docs/installation.md).
+
+## Erste Bewerbung
+
+1. **Vorlagen:** textbasiertes Anschreiben importieren. Unternehmen, Anschrift (alternativ das kombinierte Empfängerfeld), Stellenbezeichnung, Anrede und Datum zuordnen. KI-Absätze freigeben, übrige Inhalte gesperrt lassen. Speichern und Layout prüfen.
+2. **Mein Profil:** eigenes Kompetenz-JSON importieren, prüfen und speichern. Schema, Beispiel und Profil-Prompt sind im Editor verfügbar.
+3. **Erstellen:** gespeicherte Anschreibenvorlage auswählen, Stellenanzeige einfügen, bei Bedarf Sprache und Hinweise einstellen, externer Verarbeitung zustimmen und generieren.
+4. Ergebnis und E-Mail-Entwurf prüfen, ggf. manuell korrigieren und PDF herunterladen. Bewerbius sendet keine Bewerbungen automatisch.
+
+Das Info-Symbol bei der Schnellzuordnung erklärt alle Werkzeuge. Beide Einführungen lassen sich über die jeweiligen Info-Bereiche wiederholen.
+
 ## Entwicklungsumgebung
 
-Voraussetzungen: Docker mit Compose. Für die KI-Generierung werden zusätzlich eine eingerichtete n8n-Instanz und ein OpenAI-API-Key mit geeigneten API-Berechtigungen benötigt. API-Aufrufe können Kosten verursachen.
+Mit einer vorhandenen n8n-Instanz siehe [n8n und OpenAI manuell verbinden](docs/n8n-setup.md). Die bestehende Server-Konfiguration und eine neue Windows-Komplettinstallation verwenden unterschiedliche Compose-Projekte und Datenvolumes. Nicht unüberlegt parallel auf demselben Port starten.
+
+Für die isolierte Editor-Vorschau ohne Docker und ohne KI-Verbindung werden Node.js, Python 3.13, Poppler und geeignete lokale Schriften benötigt:
 
 ```bash
-git clone https://github.com/aza486/bewerbius.git
-cd bewerbius
-docker compose up -d --build
-docker compose ps
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+npm run dev
 ```
 
-Oberfläche: [http://127.0.0.1:18084](http://127.0.0.1:18084). API-Dokumentation: [http://127.0.0.1:18084/docs](http://127.0.0.1:18084/docs).
-
-Für eine vorhandene n8n-Instanz siehe [n8n und OpenAI einrichten](docs/n8n-setup.md). Die Dateien `compose.standalone.yml`, `setup-dev.ps1` und `workflows/setup-standalone.cjs` sind ein experimenteller Stand für eine separate Windows-/Docker-Entwicklungsinstallation, noch kein fertiger Installer. Die vollständige Installationsanleitung folgt.
+Unter Windows: `py -3.13 -m venv .venv` und `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` (PowerShell). Die Vorschau läuft auf 127.0.0.1:18100, speichert ausschließlich in `data/editor-preview` und verwendet keine n8n-Zugangsdaten. Frontend-Änderungen werden nach Browser-Reload sichtbar.
 
 ### Tests
 
-Für lokale Tests ohne Docker werden Python 3.13 und Poppler (`pdftotext`) benötigt; für die Workflow-Tests außerdem Node.js.
+Linux: Poppler und die im Dockerfile genannten Schriftpakete installieren. Dann in einer separaten Entwicklungsumgebung:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt pytest httpx
-python -m pytest -q
+.venv/bin/python -m pip install -r requirements.txt pytest httpx
+.venv/bin/python -m pytest -q
 node tests/test_workflow.cjs
+node --test tests/test_onboarding_owner.cjs
+npm run test:guides
 ```
 
-Die letzten Erweiterungen wurden noch nicht als vollständiger Release getestet.
+Die Tests verwenden simulierte KI-Antworten und lokale Beispieldaten, keine OpenAI-API-Schlüssel. Der echte Installations- und Bewerbungstest bleibt davon unabhängig. Die [Release-Checkliste](docs/release-checklist.md) enthält die Abnahmekriterien.
 
 ## Roadmap
 
-| Phase | Stand |
+| Version | Schwerpunkt |
 | --- | --- |
-| 1 – PDF-Engine | Implementiert |
-| 2 – Visueller Vorlageneditor | Implementiert und erweitert |
-| 3 – Kompetenzprofil | Implementiert |
-| 4 – Anschreibengenerierung und Nachbearbeitung | In Entwicklung / Praxistests |
-| 5 – Stellenbezogene Optimierung vorhandener Lebenslauf-PDFs | Geplant |
-| Geführte Einrichtung und vollständige Dokumentation | Geplant / experimenteller Setup-Stand |
+| 0.5.0 | Lokale Anschreibengenerierung, Komplettinstallation und Onboarding |
+| 0.6.0 | Stellenbezogene Optimierung vorhandener Lebenslauf-PDFs (geplant) |
+| 0.7.0 | Dynamische Lebenslauferstellung (geplant) |
+| 0.8.0 | UX, Performance und Stabilität (geplant) |
+| 1.0.0 | Vollständiger Release (geplant) |
 
 ## Schriftarten
 
