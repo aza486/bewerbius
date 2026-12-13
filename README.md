@@ -58,7 +58,7 @@ flowchart LR
 
 Für die lokale Einzelplatzinstallation brauchst du Docker Desktop mit WSL 2 und Linux-Containern, einen Internetzugang zum erstmaligen Laden der Abhängigkeiten sowie für KI-Funktionen einen eigenen OpenAI-API-Key mit API-Abrechnung. Python, Node.js und ein separates n8n müssen nicht auf dem PC installiert werden.
 
-1. Vollständiges Bewerbius-Repository auschecken oder einen vertrauenswürdigen Release-Quellcode entpacken. Während der privaten Testphase ist GitHub-Zugriff erforderlich.
+1. Vollständiges Bewerbius-Repository auschecken oder einen vertrauenswürdigen Release-Quellcode entpacken. Der Release-Kandidat ist noch nicht zur regulären Nutzung freigegeben.
 2. Docker Desktop starten.
 3. `Start-Bewerbius.cmd` öffnen. Die Systemvoraussetzungen werden geprüft und die lokalen Container eingerichtet.
 4. Bei Bedarf die KI-Einrichtung bestätigen und den OpenAI-API-Key verdeckt im Terminal eingeben. Die Einrichtung lässt sich überspringen und später nachholen.
