@@ -9,7 +9,8 @@ from starlette.concurrency import run_in_threadpool
 from pdf_engine import analyze,render,PDFError,MAX_BYTES
 from font_library import catalogue,save_font,delete_font,FontError,MAX_FONT_BYTES
 
-app=FastAPI(title='Bewerbius – PDF Engine',version='0.4.8')
+VERSION='0.5.0-rc.1'
+app=FastAPI(title='Bewerbius – PDF Engine',version=VERSION)
 DATA=Path(os.environ.get('TEMPLATE_DIR','data/templates'))
 class Edit(BaseModel):
     model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
@@ -37,7 +38,7 @@ def save(data):
     return result
 
 @app.get('/health')
-def health(): return {'ok':True,'version':'0.4.8','phase':4}
+def health(): return {'ok':True,'version':VERSION,'phase':4}
 
 @app.post('/analyze',openapi_extra={'requestBody':{'required':True,'content':{'application/pdf':{'schema':{'type':'string','format':'binary'}}}}})
 async def upload(request:Request):
