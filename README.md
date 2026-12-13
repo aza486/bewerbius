@@ -87,7 +87,7 @@ python3 -m venv .venv
 npm run dev
 ```
 
-Unter Windows: `py -3.13 -m venv .venv` und ` .\.venv\Scripts\python.exe -m pip install -r requirements.txt` (PowerShell). Die Vorschau läuft auf 127.0.0.1:18100, speichert ausschließlich in `data/editor-preview` und verwendet keine n8n-Zugangsdaten. Frontend-Änderungen werden nach Browser-Reload sichtbar.
+Unter Windows: `py -3.13 -m venv .venv` und `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` (PowerShell). Die Vorschau läuft auf 127.0.0.1:18100, speichert ausschließlich in `data/editor-preview` und verwendet keine n8n-Zugangsdaten. Frontend-Änderungen werden nach Browser-Reload sichtbar.
 
 ### Tests
 
