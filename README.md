@@ -104,7 +104,7 @@ Unterstützt werden textbasierte PDFs (1–20 Seiten, max. 20 MiB). Scans, kompl
 
 ## Lizenz
 
-Die Projektlizenz und die Lizenzanforderungen der Abhängigkeiten werden vor einer öffentlichen Freigabe abschließend geprüft. Insbesondere PyMuPDF/MuPDF, Poppler und n8n haben eigene Lizenzbedingungen. Derzeit wird keine zusätzliche Open-Source-Lizenz für den eigenen Projektcode behauptet.
+Copyright © 2026 Daniel Podjapolski ([aza486](https://github.com/aza486)). Der eigene Bewerbius-Quellcode steht unter der [GNU Affero General Public License, Version 3 (AGPL-3.0-only)](LICENSE). Drittkomponenten und fremde Assets behalten ihre jeweiligen Lizenzbedingungen; insbesondere wird n8n nicht unter der Bewerbius-Lizenz weiterlizenziert. Die Wahl der Projektlizenz ersetzt nicht die Prüfung der Drittanbieterpflichten vor einer regulären Distribution.
 
 ---
 
