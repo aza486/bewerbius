@@ -30,7 +30,7 @@ Kandidat: v0.5.0-rc.1. Main und Produktivsystem werden bis zur Abnahme nicht aut
 - [ ] Version von 0.5.0-rc.1 auf 0.5.0 setzen; Tests erneut ausführen.
 - [ ] Pull Request prüfen und in main mergen.
 - [ ] Release-Tag v0.5.0 am tatsächlich getesteten Merge-Commit erstellen.
-- [ ] Veröffentlichung/Repo-Sichtbarkeit ausdrücklich freigeben; erst dann Release veröffentlichen.
+- [ ] Bestehende öffentliche Repo-Sichtbarkeit und Lizenzstatus klären; erst danach regulären Release veröffentlichen.
 
 ## Hinweis
 
