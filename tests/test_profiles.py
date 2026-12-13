@@ -60,7 +60,7 @@ def test_schema_assets_and_brand(tmp_path,monkeypatch):
         r=c.get('/assets/'+name); assert r.status_code==200
         assert c.post('/profiles/validate',json=r.json()).status_code==200
     assert c.get('/assets/profile-prompt.txt').status_code==200
-    assert c.get('/health').json()=={'ok':True,'version':'0.4.8','phase':4}
+    assert c.get('/health').json()=={'ok':True,'version':'0.5.0-rc.1','phase':4}
 
 def test_profile_is_independent_of_template_delete(tmp_path,monkeypatch):
     c=client(tmp_path,monkeypatch); saved=c.put('/profiles/current',json=EXAMPLE).json()
