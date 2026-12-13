@@ -1,6 +1,6 @@
 # Lizenzprüfung – Stand 13. Dezember 2026
 
-**Status: öffentliche Freigabe offen.** Dieses Dokument ist eine technische Lizenzbestandsaufnahme, keine rechtsverbindliche Freigabe. Die Projektlizenz wird vom Rechteinhaber entschieden. Es wird keine Lizenz für fremde Komponenten erteilt.
+**Status: öffentliche Freigabe offen.** GitHub meldet das Repository bereits als öffentlich. Sichtbarkeit und rechtliche Freigabe sind unterschiedliche Dinge. Die bestehende Sichtbarkeit wurde bei der Prüfung nicht geändert. Dieses Dokument ist eine technische Lizenzbestandsaufnahme, keine rechtsverbindliche Freigabe. Die Projektlizenz wird vom Rechteinhaber entschieden. Es wird keine Lizenz für fremde Komponenten erteilt.
 
 Copyright © 2026 Daniel Podjapolski (aza486), soweit eigene Rechte vorliegen.
 
@@ -38,9 +38,9 @@ Diese Architektur ist nicht automatisch eine verbindliche Freigabe durch n8n. Vo
 - [ ] Exakte Abhängigkeiten, transitive Pakete und Lizenzen der tatsächlich gebauten Images inventarisieren, ggf. SBOM erstellen.
 - [ ] Drittanbieter-Hinweise und erforderliche Lizenztexte/Quellcode-Angebote gemäß den jeweiligen Bedingungen bereitstellen, besonders falls fertige Images verteilt werden.
 - [ ] Sicherheitsprüfung, Secrets-/Git-Historienprüfung und Screenshot-/Datenschutzprüfung durchführen.
-- [ ] Erst danach Repo öffentlich schalten, Release verteilen oder Images publizieren.
+- [ ] Bestehende öffentliche Sichtbarkeit prüfen; bis zur Klärung möglichst privat halten. Erst nach Abnahme einen regulären Release verteilen oder Images publizieren.
 
-Für den privaten Release-Kandidaten bleibt die bestehende Projektlizenz-Entscheidung ausdrücklich offen. Keine fertigen Containerimages veröffentlichen.
+Für den Release-Kandidaten bleibt die Projektlizenz-Entscheidung ausdrücklich offen. Keine fertigen Containerimages veröffentlichen.
 
 ## Primärquellen
 
