@@ -1,6 +1,6 @@
 # Lizenzprüfung – Stand 13. Dezember 2026
 
-**Status: öffentliche Freigabe offen.** GitHub meldet das Repository bereits als öffentlich. Sichtbarkeit und rechtliche Freigabe sind unterschiedliche Dinge. Die bestehende Sichtbarkeit wurde bei der Prüfung nicht geändert. Dieses Dokument ist eine technische Lizenzbestandsaufnahme, keine rechtsverbindliche Freigabe. Die Projektlizenz wird vom Rechteinhaber entschieden. Es wird keine Lizenz für fremde Komponenten erteilt.
+**Status: AGPL-3.0-only für den eigenen Quellcode beschlossen und hinterlegt.** Der Rechteinhaber hat am 13. Dezember 2026 zugestimmt. Das Repository ist öffentlich. Dieses Dokument ist eine technische Lizenzbestandsaufnahme, keine rechtsverbindliche Freigabe für Drittkomponenten oder eine gemeinsame Distribution.
 
 Copyright © 2026 Daniel Podjapolski (aza486), soweit eigene Rechte vorliegen.
 
@@ -21,7 +21,7 @@ Copyright © 2026 Daniel Podjapolski (aza486), soweit eigene Rechte vorliegen.
 
 Bewerbius als kostenloses, lokal selbst gehostetes Projekt mit offenem Quellcode veröffentlichen. Wegen der direkten PyMuPDF-Integration ist AGPL-3.0 als Lizenz für den eigenen, entsprechend berechtigten Projektcode die naheliegende Option. Alternativ eine kommerzielle Artifex-Lizenz erwerben oder die PDF-Engine auf eine rechtlich geeignete Alternative umstellen. MIT oder ein bloßer Copyright-Hinweis allein lösen das AGPL-Thema nicht.
 
-Die Entscheidung über die Lizenz und Rechte an allen eigenen bzw. beigesteuerten Dateien muss vor der öffentlichen Freigabe erfolgen. AGPL erlaubt auch kommerzielle Nutzung unter ihren Bedingungen; sie ist keine nichtkommerzielle Lizenz. Die n8n-Bedingungen gelten unabhängig davon. Die konkrete Abgrenzung der getrennten Komponenten und Pflichten für eine gemeinsame Distribution muss geprüft werden.
+Die Projektlizenz ist entschieden; Rechte an allen eigenen bzw. beigesteuerten Dateien und Assets sind weiterhin zu prüfen. AGPL erlaubt auch kommerzielle Nutzung unter ihren Bedingungen; sie ist keine nichtkommerzielle Lizenz. Die n8n-Bedingungen gelten unabhängig davon. Die konkrete Abgrenzung der getrennten Komponenten und Pflichten für eine gemeinsame Distribution muss geprüft werden.
 
 ## n8n
 
@@ -32,15 +32,15 @@ Diese Architektur ist nicht automatisch eine verbindliche Freigabe durch n8n. Vo
 ## Vor öffentlicher Freigabe
 
 - [ ] Rechte an Bewerbius-Quellcode, Logos, Screenshots, Beispieldokumenten und sonstigen Assets bestätigen.
-- [ ] Eigene Projektlizenz wählen; vollständigen Lizenztext und zutreffende Copyright-Hinweise hinzufügen.
+- [x] Eigene Projektlizenz AGPL-3.0-only gewählt; vollständigen Lizenztext und Copyright-Hinweis in README hinzugefügt.
 - [ ] AGPL-Pflichten (einschließlich korrespondierendem Quellcode bei Weitergabe und ggf. Netzwerkangebot) erfüllen oder kommerzielle Lizenz sichern.
 - [ ] n8n-Nutzung und getrennte Distribution verbindlich bewerten.
 - [ ] Exakte Abhängigkeiten, transitive Pakete und Lizenzen der tatsächlich gebauten Images inventarisieren, ggf. SBOM erstellen.
 - [ ] Drittanbieter-Hinweise und erforderliche Lizenztexte/Quellcode-Angebote gemäß den jeweiligen Bedingungen bereitstellen, besonders falls fertige Images verteilt werden.
 - [ ] Sicherheitsprüfung, Secrets-/Git-Historienprüfung und Screenshot-/Datenschutzprüfung durchführen.
-- [ ] Bestehende öffentliche Sichtbarkeit prüfen; bis zur Klärung möglichst privat halten. Erst nach Abnahme einen regulären Release verteilen oder Images publizieren.
+- [ ] Öffentliche Repository-Sichtbarkeit auf ausdrücklichen Nutzerwunsch beibehalten; offene Drittanbieterpflichten vor regulärer Distribution oder Veröffentlichung fertiger Images klären.
 
-Für den Release-Kandidaten bleibt die Projektlizenz-Entscheidung ausdrücklich offen. Keine fertigen Containerimages veröffentlichen.
+Die eigene Projektlizenz ist in LICENSE festgelegt. Keine fertigen Containerimages veröffentlichen, bis die dafür erforderlichen Prüfungen abgeschlossen sind.
 
 ## Primärquellen
 
