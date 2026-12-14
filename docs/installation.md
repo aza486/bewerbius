@@ -7,7 +7,7 @@ Diese Anleitung beschreibt die lokale Windows-Komplettinstallation. Der Release-
 - Windows mit einer von Docker Desktop unterstützten Version, WSL 2, aktivierter Virtualisierung und Linux-Containern.
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) einschließlich Docker Compose; die [Lizenzbedingungen](https://docs.docker.com/subscription-billing/desktop-license/) beachten.
 - Vollständige Projektdateien und Internetzugang für Docker-Images, Python-Abhängigkeiten und KI-Aufrufe.
-- Für KI: eigener [OpenAI-API-Key](https://platform.openai.com/api-keys), API-Abrechnung und Zugriff auf GPT-5 mini, Responses API und Websuche. Ein ChatGPT-Abo allein genügt nicht.
+- Für KI: eigener [OpenAI-API-Key](https://platform.openai.com/api-keys), API-Abrechnung und Zugriff auf GPT-6 Luna (`gpt-6-luna`), Responses API und Websuche. Ein ChatGPT-Abo allein genügt nicht.
 
 Git ist nur für Git-basierte Installation und Updates nötig. Python, Node.js, Poppler und n8n werden für die Docker-Komplettinstallation nicht zusätzlich auf Windows installiert.
 

@@ -6,7 +6,7 @@ Diese Anleitung gilt für eine vorhandene, separat betriebene n8n-Instanz. Für 
 
 - Vertrauenswürdige lokale Einzelplatzinstallation oder geschützter SSH-Zugriff. Die Bewerbius-Weboberfläche und PDF-API haben keine eigene Anmeldung.
 - Vorhandenes n8n mit kompatiblen Node-Typen und Veröffentlichungsbefehlen; die Standalone-Installation verwendet 2.25.7.
-- Eigener OpenAI-API-Key mit Abrechnung, Zugriff auf GPT-5 mini, Responses API und Websuche. ChatGPT-Abonnements enthalten keine API-Nutzung.
+- Eigener OpenAI-API-Key mit Abrechnung, Zugriff auf GPT-6 Luna (`gpt-6-luna`), Responses API und Websuche. ChatGPT-Abonnements enthalten keine API-Nutzung.
 - Backup der bisherigen Konfiguration und n8n-Daten vor Änderungen. Lizenzbedingungen beachten.
 
 ## 1. Server konfigurieren

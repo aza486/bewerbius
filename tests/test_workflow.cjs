@@ -8,8 +8,8 @@ function check(label,fn){fn();count++;console.log('PASS',label);}
 const p={version:1,action:'generate',job:'Wir suchen eine kaufmännische Assistenz zur Pflege von Bestandsdaten und Unterstützung in der Organisation unseres Büros.',company:'Musterfirma GmbH',url:'',contact:'Frau Beispiel',notes:'Sachlich',job_title:'',salutation:'',profile:{skills:[{name:'Excel'}],preferences:{language:'de'}},blocks:[{block_id:'p1-b006',mode:'adapt',original_text:'Bisheriger Text',estimated_characters:100,label:'Einleitung',instruction:'Sachlich'}]};
 let r={company_name:'Musterfirma GmbH',company_street:'Musterstraße 1',company_postal_city:'01234 Musterstadt',country_code:'DE',salutation:'Sehr geehrte Damen und Herren,',facts:['Büroarbeit'],sources:['https://example.org/impressum'],notes:''};
 check('Verbindungen, Syntax und keine Credential-IDs',()=>{assert.equal(w.active,false);for(const n of w.nodes){assert(!n.credentials);if(n.parameters.jsCode)new Function('$input','$',n.parameters.jsCode);if(n.type.endsWith('httpRequest')){assert.equal(n.parameters.url,'https://api.openai.com/v1/responses');assert.equal(n.parameters.genericAuthType,'httpBearerAuth');}}for(const [k,v] of Object.entries(w.connections)){assert(nodes.has(k));for(const arr of v.main)for(const edge of arr)assert(nodes.has(edge.node));}});
-check('Generierung, Recherche und Anrede',()=>{const v=run('Auftrag validieren',{body:p});const a=run('Recherche-Eingabe',v);const b=run('Eingabe und Rechercheauftrag',a);assert.equal(b.apiBody.tools[0].type,'web_search');assert(!JSON.stringify(b.apiBody).includes('Excel'));const c=run('Recherche auswerten + Quellen sichern',reply(r));assert.equal(c.addressNeedsRetry,false);assert.equal(c.research.salutation,'Sehr geehrte Frau Beispiel,');const d=run('Firmendaten finalisieren',c);const e=run('Dynamischen Schreibauftrag vorbereiten',d);assert.equal(e.apiBody.store,false);assert(!e.apiBody.tools);assert.deepEqual(e.apiBody.text.format.schema.properties.blocks.required,['p1-b006']);const f=run('Generierung validieren',reply({job_title:'Büroassistenz',blocks:{'p1-b006':'Ich arbeite mit Excel.'}}));assert.equal(f.action,'generate');assert.equal(f.blocks.length,1);});
-check('PLZ-Nachrecherche mit gleichem Arbeitgeber',()=>{const c=run('Recherche auswerten + Quellen sichern',reply({...r,company_postal_city:'Musterstadt'}));assert(c.addressNeedsRetry);assert(run('PLZ-Nachrecherche vorbereiten',c).apiBody.tools);const d=run('PLZ-Nachrecherche auswerten',reply({...r,address_source:'https://example.org/impressum'}));assert.equal(run('Firmendaten finalisieren',d).research.company_postal_city,'01234 Musterstadt');});
+check('Generierung, Recherche und Anrede',()=>{const v=run('Auftrag validieren',{body:p});const a=run('Recherche-Eingabe',v);const b=run('Eingabe und Rechercheauftrag',a);assert.equal(b.apiBody.model,'gpt-6-luna');assert.equal(b.apiBody.tools[0].type,'web_search');assert(!JSON.stringify(b.apiBody).includes('Excel'));const c=run('Recherche auswerten + Quellen sichern',reply(r));assert.equal(c.addressNeedsRetry,false);assert.equal(c.research.salutation,'Sehr geehrte Frau Beispiel,');const d=run('Firmendaten finalisieren',c);const e=run('Dynamischen Schreibauftrag vorbereiten',d);assert.equal(e.apiBody.store,false);assert(!e.apiBody.tools);assert.deepEqual(e.apiBody.text.format.schema.properties.blocks.required,['p1-b006']);const f=run('Generierung validieren',reply({job_title:'Büroassistenz',blocks:{'p1-b006':'Ich arbeite mit Excel.'}}));assert.equal(f.action,'generate');assert.equal(f.blocks.length,1);});
+check('PLZ-Nachrecherche mit gleichem Arbeitgeber',()=>{const c=run('Recherche auswerten + Quellen sichern',reply({...r,company_postal_city:'Musterstadt'}));assert(c.addressNeedsRetry);const request=run('PLZ-Nachrecherche vorbereiten',c).apiBody;assert.equal(request.model,'gpt-6-luna');assert(request.tools);const d=run('PLZ-Nachrecherche auswerten',reply({...r,address_source:'https://example.org/impressum'}));assert.equal(run('Firmendaten finalisieren',d).research.company_postal_city,'01234 Musterstadt');});
 check('PLZ-Nachrecherche mit abweichendem Arbeitgeber verworfen',()=>{const c=run('Recherche auswerten + Quellen sichern',reply({...r,company_postal_city:'Musterstadt'}));run('PLZ-Nachrecherche vorbereiten',c);const d=run('PLZ-Nachrecherche auswerten',reply({...r,company_name:'Anderes Unternehmen',address_source:'https://example.org/impressum'}));assert.equal(run('Firmendaten finalisieren',d).research.company_postal_city,'');});
 check('Gesperrte/zusätzliche IDs abgelehnt',()=>{assert.throws(()=>run('Generierung validieren',reply({job_title:'Büroassistenz',blocks:{'p1-b005':'Falsch'}})));});
 check('Reparaturzweig ohne Recherche',()=>{const p=run('Auftrag validieren',{body:{version:1,action:'repair',block_id:'p1-b006',text:'Zu langer Text',problem:{code:'overflow',block_id:'p1-b006'},language:'de'}});assert(!run('Gezielte Layout-Kürzung vorbereiten',p).apiBody.tools);const result=run('Kürzung validieren',reply({blocks:{[p.block_id]:'Kurz'}}));assert.equal(result.action,'repair');assert.equal(result.blocks[0].text,'Kurz');});
@@ -27,14 +27,14 @@ check('Neugenerierung ohne Originaltext und unabhängige Inhaltsprüfung',()=>{
  run('Auftrag validieren',{body:q});
  const prepared=run('Dynamischen Schreibauftrag vorbereiten',{research:r});
  const input=JSON.parse(prepared.apiBody.input[1].content);
- assert.equal(prepared.apiBody.model,'gpt-5-mini');
+ assert.equal(prepared.apiBody.model,'gpt-6-luna');
  assert.equal(Object.hasOwn(input.blocks[0],'original_text'),false);
  assert.equal(input.blocks[1].original_text,'Alter Stilbeispieltext');
  assert(!JSON.stringify(prepared.apiBody).includes('GeekWeek'));
  const d=run('Generierung validieren',reply({job_title:'Büroassistenz',blocks:{'p1-b006':'Ich möchte an der GeekWeek teilnehmen.','p1-b017':'Ich arbeite mit Excel.'}}));
  const a=run('Inhaltliche Qualitätsprüfung vorbereiten',d).apiBody;
  const review=JSON.parse(a.input[1].content);
- assert.equal(a.model,'gpt-5-mini');
+ assert.equal(a.model,'gpt-6-luna');
  assert.equal(review.job,q.job);
  assert.equal(review.profile.skills[0].name,'Excel');
  assert.equal(review.research.company_name,r.company_name);
@@ -50,7 +50,7 @@ check('Reparatur erhält aktuellen Kontext',()=>{
  const context={job:p.job,profile:p.profile,research:r};
  const req=run('Auftrag validieren',{body:{version:1,action:'repair',block_id:'p1-b006',text:'Zu langer Text',problem:{code:'overflow',block_id:'p1-b006'},language:'de',context}});
  const a=run('Gezielte Layout-Kürzung vorbereiten',req).apiBody;
- assert.equal(a.model,'gpt-5-mini');
+ assert.equal(a.model,'gpt-6-luna');
  assert.deepEqual(JSON.parse(a.input[1].content).context,context);
 });
 check('Qualitätsprüfung ist im Erfolgspfad und bei leeren Blöcken überspringbar',()=>{
