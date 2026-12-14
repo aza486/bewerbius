@@ -30,7 +30,7 @@ async function main() {
 
   stage = 'OpenAI model access';
   // This checks authentication and model visibility, not billing or web search.
-  const response = await fetch('https://api.openai.com/v1/models/gpt-5-mini', {
+  const response = await fetch('https://api.openai.com/v1/models/gpt-6-luna', {
     headers: { Authorization: 'Bearer ' + apiKey },
     signal: AbortSignal.timeout(20000),
     redirect: 'error',
