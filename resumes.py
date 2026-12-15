@@ -22,6 +22,7 @@ class Optimize(BaseModel):
     template_id:str=Field(pattern=r'^[a-f0-9]{64}$')
     job:str=Field(min_length=80,max_length=18000)
     notes:str=Field(default='',max_length=4000)
+    url:str=Field(default='',max_length=2000)
     consent:bool=False
 
 class Review(BaseModel):
@@ -122,6 +123,14 @@ def status():
 def optimize(req:Optimize):
     if not req.consent: fail('consent_required','Bitte der Datenübermittlung an n8n und OpenAI zustimmen.')
     if len(req.job.strip())<80 or invalid_chars(req.job,True) or invalid_chars(req.notes,True): fail('invalid_job','Bitte eine gültige Stellenbeschreibung angeben.')
+    if req.url:
+        from urllib.parse import urlsplit
+        try:
+            u=urlsplit(req.url)
+            valid=u.scheme in ('https','http') and bool(u.hostname) and not u.username and not u.password and not invalid_chars(req.url) and not any(ch.isspace() for ch in req.url)
+            _=u.port
+        except ValueError: valid=False
+        if not valid: fail('invalid_url','Bitte eine gültige öffentliche Stellen-URL (HTTP/HTTPS) angeben.')
     config=settings('BEWERBIUS_RESUME_N8N_URL')
     if config is None: fail('resume_not_configured','Lebenslauf-Webhook fehlt. Bitte BEWERBIUS_RESUME_N8N_URL konfigurieren.',503)
     if not BUSY.acquire(blocking=False): fail('busy','Eine KI-Anfrage läuft bereits.',409)
@@ -132,7 +141,7 @@ def optimize(req:Optimize):
         for bid,r in active.items():
             b=idx[bid][1]
             blocks.append(dict(block_id=bid,category=r.resume_category,text=b['text'],max_characters=min(20000,max(1,b['estimated_characters'])),matched_skills=matched_skills(profile,b['text']),instruction=r.instruction))
-        payload=dict(version=1,action='optimize_resume',job=req.job,notes=req.notes,blocks=blocks)
+        payload=dict(version=1,action='optimize_resume',job=req.job,url=req.url,notes=req.notes,blocks=blocks)
         if len(json.dumps(payload,ensure_ascii=False).encode())>160000: fail('resume_too_large','Zu viele Textdaten für einen KI-Auftrag.')
         reply=parse_reply(call_n8n(payload,config=config),active)
         results=[]
