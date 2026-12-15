@@ -38,6 +38,7 @@ def test_cv_end_to_end(tmp_path,monkeypatch):
     def mock(payload, *, config):
         calls.append(payload)
         assert payload['action']=='optimize_resume'
+        assert payload['url']=='https://example.invalid/job'
         assert config[0].endswith('/bewerbius-resume-v1')
         assert [x['block_id'] for x in payload['blocks']]==[bid]
         assert payload['blocks'][0]['matched_skills']==['Dokumentation']
@@ -45,8 +46,10 @@ def test_cv_end_to_end(tmp_path,monkeypatch):
         assert 'Python' not in str(payload)
         return {'version':1,'action':'optimize_resume','blocks':[{'block_id':bid,'text':'- Dokumentation','short_text':'- Dokumentation','reason':'Passend zur Stelle'}]}
     monkeypatch.setattr(resumes,'call_n8n',mock)
-    req={'template_id':a['template_id'],'job':JOB,'consent':True}
+    req={'template_id':a['template_id'],'job':JOB,'url':'https://example.invalid/job','consent':True}
     assert c.post('/resumes/optimize',json={**req,'consent':False}).status_code==422
+    assert not calls
+    assert c.post('/resumes/optimize',json={**req,'url':'file:///etc/passwd'}).status_code==422
     assert not calls
     assert c.get('/resumes/status').json()['configured']
     r=c.post('/resumes/optimize',json=req)
