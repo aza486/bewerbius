@@ -7,6 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 import pymupdf as pdf
 from pdf_engine import analyze, render, open_pdf, PDFError, areas_conflict
+from resume_sections import ResumeCategory, permits_edit, suggestions
 
 router=APIRouter(prefix='/editor')
 FIELDS=('company_name','company_address','company_recipient','company_street','company_postal_city','job_title','salutation','closing','date','applicant_name','applicant_email','applicant_phone','applicant_address')
@@ -26,6 +27,7 @@ class Rule(BaseModel):
     block_id:str=Field(pattern=r'^p\d+-b\d+$')
     mode:Literal['locked','manual','field','adapt','generate']='locked'
     label:str=Field(default='',max_length=120)
+    resume_category:ResumeCategory|None=None
     area:tuple[float,float,float,float]|None=None
     field:str=Field(default='',max_length=60)
     instruction:str=Field(default='',max_length=2000)
@@ -78,6 +80,10 @@ def validate_config(c,a):
         bid=r.block_id
         if bid not in idx or bid in used: err('invalid_block','Unbekannter oder doppelter Bereich.',bid)
         used.add(bid); p,b=idx[bid]
+        if c.document_type=='resume' and not permits_edit(r.resume_category, r.mode, b['text']):
+            err('resume_protected','Lebenslauf: Nur ausdrücklich zugeordnete Beschreibungen dürfen bearbeitet werden. Fakten und gemischte Bereiche bleiben gesperrt.',bid)
+        if c.document_type!='resume' and r.resume_category is not None:
+            err('invalid_resume_category','Lebenslaufkategorien sind nur für Lebensläufe zulässig.',bid)
         if r.mode=='locked': continue
         if not b['editable']: err('locked_block','Dieser Bereich ist technisch gesperrt.',bid)
         if r.mode=='field' and r.field not in FIELDS: err('invalid_field','Bitte gültiges dynamisches Feld wählen.',bid)
@@ -119,7 +125,15 @@ def template_readiness(tid:str):
 def set_config(tid:str,c:Configuration):
     if c.document_type not in ('cover_letter','resume'):
         err('invalid_document_type','Bitte Anschreiben oder Lebenslauf als Dokumenttyp wählen.')
-    validate_config(c,info(tid,c.splits)); value=c.model_dump(mode='json'); atomic(config_path(tid),value); return value
+    validate_config(c,info(tid,c.splits)); value=c.model_dump(mode='json')
+    for rule in value['rules']:
+        if rule['resume_category'] is None: rule.pop('resume_category')
+    atomic(config_path(tid),value); return value
+
+@router.post('/templates/{tid}/resume-suggestions')
+def resume_suggestions(tid:str,body:SplitPreview):
+    # Read-only suggestions also work for unsaved document type / split changes.
+    return {'suggestions':suggestions(info(tid,body.splits))}
 
 @router.post('/templates/{tid}/split-preview')
 def split_preview(tid:str,body:SplitPreview):
