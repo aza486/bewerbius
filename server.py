@@ -88,12 +88,12 @@ def do_render(req):
     from editor import Configuration, read_config, info, validate_config, err
     c=Configuration.model_validate(read_config(req.template_id))
     if c.document_type=='resume':
-        validate_config(c,info(req.template_id,c.splits))
+        validate_config(c,info(req.template_id,c.splits,resume_grouping=c.resume_grouping))
         allowed={r.block_id for r in c.rules if r.mode in ('manual','adapt')}
         for edit in req.edits:
             if edit.block_id not in allowed:
                 err('resume_protected','Lebenslauf: Textbereich nicht zur Bearbeitung freigegeben.',edit.block_id)
-    return render(get_data(req.template_id),[e.model_dump(exclude_none=True) for e in req.edits],c.splits)
+    return render(get_data(req.template_id),[e.model_dump(exclude_none=True) for e in req.edits],c.splits,resume_grouping=c.document_type=='resume' and c.resume_grouping)
 @app.post('/preflight')
 def preflight(req:RenderRequest):
     try:
