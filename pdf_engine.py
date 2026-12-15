@@ -101,7 +101,7 @@ def adaptive_areas(page, blocks):
         allocated.append(a)
 
 
-def discover(doc,splits=None):
+def discover(doc,splits=None,*,resume_grouping=False):
     pages=[]; groups=[]; line_total=0; warnings=[]
     for p in doc:
         if p.rotation or next(p.widgets(),None) is not None or any(a.type[0]==pdf.PDF_ANNOT_REDACT for a in (p.annots() or [])):
@@ -158,8 +158,70 @@ def discover(doc,splits=None):
         pages.append(dict(page=p.number+1,width=p.rect.width,height=p.rect.height,blocks=pg))
     if splits:
         pages,groups=apply_splits(pages,groups,splits)
+    if resume_grouping:
+        pages,groups=group_resume_bullets(pages,groups)
     if any(not item['editable'] for item,_ in groups): warnings.append('Gemischte, gedrehte oder außerhalb der Seite liegende Textbereiche bleiben gesperrt.')
     return dict(schema_version='1.0',template_id='',pages=pages,warnings=warnings,block_count=len(groups)),groups
+
+RESUME_BULLET=re.compile(r'^\s*(?:[•●▪◦‣–-]|\d+[.)])\s+')
+
+def group_resume_bullets(pages,groups):
+    """Join only geometrically unambiguous wrapped bullets, keeping stable base IDs.
+    Never silently merge a split or a different font, page or column.
+    New IDs are disjoint from base and split IDs.
+    """
+    used=set()
+    output=[]
+    for b,ls in groups:
+        if b['id'] in used: continue
+        if not b['editable'] or b.get('split_parent') or not RESUME_BULLET.match(ls[0]['text']):
+            output.append((b,ls));continue
+        parts=[b]; lines=list(ls)
+        first=ls[0]; size=first['size']
+        # Determine hanging indentation from the actual first text glyph.
+        match=RESUME_BULLET.match(first['text'])
+        chars=first['chars']
+        if match.end()>=len(chars):
+            output.append((b,ls));continue
+        indent=chars[match.end()]['origin'][0]-first['origin'][0]
+        if not .25*size<=indent<=3*size:
+            output.append((b,ls));continue
+        while len(lines)<12:
+            last=lines[-1]; candidates=[]
+            for other,ol in groups:
+                if other['id']==b['id'] or other['id'] in used or any(x['id']==other['id'] for x in parts) or other['page']!=b['page'] or not other['editable'] or other.get('split_parent'): continue
+                start=ol[0]; dy=start['origin'][1]-last['origin'][1]
+                if not .8*size<=dy<=1.85*size or style(start)!=style(first): continue
+                if any(RESUME_BULLET.match(x['text']) for x in ol): continue
+                if any(abs(x['origin'][0]-(first['origin'][0]+indent))>size*.35 for x in ol): continue
+                if len(lines)>1 and abs(dy-(last['origin'][1]-lines[-2]['origin'][1]))>size*.35: continue
+                # A bullet start or other intervening line must not be crossed.
+                if any(q['page']==b['page'] and q['id'] not in {x['id'] for x in parts} and q['id']!=other['id'] and
+                    last['origin'][1]+.1<ql[0]['origin'][1]<start['origin'][1]-.1 and
+                    abs(ql[0]['origin'][0]-first['origin'][0])<size*3 for q,ql in groups):
+                    continue
+                candidates.append((other,ol))
+            if len(candidates)!=1: break
+            other,ol=candidates[0];parts.append(other);lines.extend(ol)
+        if len(parts)==1:
+            output.append((b,ls));continue
+        box=rect([l['bbox'] for l in lines])
+        # Do not consume an unrelated block inside the new bounding box.
+        ids={x['id'] for x in parts}
+        if any(q['page']==b['page'] and q['id'] not in ids and (box & pdf.Rect(q['bbox'])).get_area()>max(.02,size*.01) for q,_ in groups):
+            output.append((b,ls));continue
+        used.update(ids)
+        text='\n'.join(l['text'] for l in lines)
+        item=dict(b,id=f"p{b['page']}-b{20000000+int(b['id'].split('-b')[1])}",text=text,
+                  bbox=rounded(box),area=rounded(box),original_area=rounded(box),
+                  line_count=len(lines),estimated_characters=len(text),original_estimated_characters=len(text),
+                  line_height=round((lines[-1]['origin'][1]-first['origin'][1])/(len(lines)-1),4),
+                  resume_parts=[x['id'] for x in parts],
+                  line_origins=[rounded(l['origin']) for l in lines])
+        output.append((item,lines))
+    for p in pages:
+        p['blocks']=[b for b,_ in output if b['page']==p['page']]
+    return pages,output
 
 def split_id(parent,start):
     # The base discovery can never exceed MAX_LINES. Reserve a disjoint
@@ -223,9 +285,9 @@ def crosscheck(data,doc):
     if difference>max(12,sum(a.values())*.025):
         raise PDFError('parser_disagreement','PDF-Parser erkennen unterschiedliche Textmengen. Mögliches überdecktes Original, Clip oder beschädigte Schriftkodierung.',difference=difference)
 
-def analyze(data,splits=None):
+def analyze(data,splits=None,*,resume_grouping=False):
     with open_pdf(data) as doc:
-        result,_=discover(doc,splits)
+        result,_=discover(doc,splits,resume_grouping=resume_grouping)
         crosscheck(data,doc)
         result['template_id']=hashlib.sha256(data).hexdigest()
         return result
@@ -318,7 +380,17 @@ def prepare(doc,groups,edits,draft_blocks=()):
             base=max(l['origin'][1],area.y0+asc)
             capacity=max(0,math.floor((area.y1-base-desc+.02)/step)+1)
             if item.get('split_parent'): capacity=min(capacity,item['line_count'])
-            rows=wrap(text,f,size,width)
+            if item.get('resume_parts'):
+                # Use original per-line baselines and hanging indent; don't flatten a bullet.
+                # Explicit line breaks are required, so no overflow into a neighboring item.
+                rows=text.split('\n') if text else []
+                if len(rows)!=len(ls) or any(not row.strip() or f.text_length(row,fontsize=size)>area.x1-line['origin'][0]+.001 for row,line in zip(rows,ls)):
+                    rows=None
+                elif any(line['origin'][1]-asc<area.y0-.05 or line['origin'][1]+desc>area.y1+.05 for line in ls):
+                    rows=None
+                capacity=len(ls)
+            else:
+                rows=wrap(text,f,size,width)
             if rows is not None:
                 measured=len(rows)
                 metrics=dict(wrap_width=round(width,3),line_widths=[round(f.text_length(row,fontsize=size),3) for row in rows])
@@ -339,11 +411,11 @@ def prepare(doc,groups,edits,draft_blocks=()):
                 raise PDFError('area_collision','Bearbeitungsflächen überschneiden sich.',a['item']['id'],other_block=b['item']['id'])
     return plans
 
-def measure_candidates(data,edit,texts,splits=None):
+def measure_candidates(data,edit,texts,splits=None,*,resume_grouping=False):
     """Use exactly the renderer's layout rules; no redaction or output per candidate."""
     results=[]
     with open_pdf(data) as doc:
-        _,groups=discover(doc,splits)
+        _,groups=discover(doc,splits,resume_grouping=resume_grouping)
         for text in texts:
             try:
                 plan=prepare(doc,groups,[{**edit,'text':text}])[0]
@@ -353,9 +425,9 @@ def measure_candidates(data,edit,texts,splits=None):
                 results.append(dict(ok=False,**exc.problem))
     return results
 
-def render(data,edits,splits=None,*,draft_blocks=()):
+def render(data,edits,splits=None,*,draft_blocks=(),resume_grouping=False):
     with open_pdf(data) as doc:
-        _,groups=discover(doc,splits); crosscheck(data,doc); plans=prepare(doc,groups,edits,draft_blocks)
+        _,groups=discover(doc,splits,resume_grouping=resume_grouping); crosscheck(data,doc); plans=prepare(doc,groups,edits,draft_blocks)
         report=[]; expected_pages={}
         for p in doc:
             pp=[a for a in plans if a['item']['page']==p.number+1]
@@ -390,7 +462,7 @@ def render(data,edits,splits=None,*,draft_blocks=()):
                 try:
                     if a['buf']: p.insert_font(fontname=fname,fontbuffer=a['buf'])
                     for j,row in enumerate(rows):
-                        if row: p.insert_text((a['area'].x0,base+j*step),row,fontname=fname,fontsize=size,color=rgb,fill_opacity=a['item']['opacity'])
+                        if row: p.insert_text(tuple(a['lines'][j]['origin']) if a['item'].get('resume_parts') else (a['area'].x0,base+j*step),row,fontname=fname,fontsize=size,color=rgb,fill_opacity=a['item']['opacity'])
                 except Exception as e: raise PDFError('font_render_failed','Schrift konnte nicht geschrieben werden.',a['item']['id']) from e
                 report.append(dict(block_id=a['item']['id'],lines=len(rows),font_size=round(size,3),font=a['font'].name,font_fallback=a['fallback'],**({'layout_issue':a['issue']} if a['issue'] is not None else {})))
             expected_pages[p.number]=(expected,Counter(c for a in pp for row in a['fit'][0] for c in row if c.strip()),[a for a in pp if a['target_lines'] is not None])
@@ -411,7 +483,7 @@ def render(data,edits,splits=None,*,draft_blocks=()):
                 # inserted explicitly; verify against the serialized PDF as well.
                 for a in strict_plans:
                     rows,size,step,base=a['fit']; area=a['area']
-                    expected_y=[base+j*step for j,row in enumerate(rows) if row.strip()]
+                    expected_y=[a['lines'][j]['origin'][1] if a['item'].get('resume_parts') else base+j*step for j,row in enumerate(rows) if row.strip()]
                     seen=set()
                     unexpected=set()
                     for (ch,x,y),count in remaining.items():
