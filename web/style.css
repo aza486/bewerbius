@@ -95,3 +95,6 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 
 /* Resume suggestions are reviewed in a bounded list; manual tools stay collapsed. */
 .resume-review-list{max-height:280px;overflow:auto;display:grid;gap:6px;margin:8px 0}.resume-review-row{display:flex;align-items:flex-start;gap:8px;border:1px solid var(--line);border-radius:5px;padding:8px}.resume-review-row input{width:auto;flex:none;margin-top:3px}.resume-review-row span{min-width:0;overflow-wrap:anywhere;display:block}.resume-review-row small{display:block;color:var(--muted)}#resumeReview>button{margin-top:8px}#resumeQuick{margin-top:8px}
+
+/* CV workspace refinements */
+.workspace-nav #navGenerate{margin-top:5px;border-color:#a34c3f;background:var(--brand-soft);color:var(--accent-text);font-weight:650;justify-content:space-between}.workspace-nav #navGenerate.nav-active,.workspace-nav #navGenerate:hover{background:#ff3319;color:#17171a;border-color:#ff3319}.application-form label.check{display:flex!important;align-items:flex-start;justify-content:flex-start;gap:10px;line-height:1.55}.application-form label.check input[type=checkbox]{width:auto;min-width:0;flex:0 0 auto;margin:4px 0 0}.legend[hidden],.legend span[hidden]{display:none!important}.resume-review-row strong{font-size:.87rem}.resume-review-row .muted{font-size:.8rem}
