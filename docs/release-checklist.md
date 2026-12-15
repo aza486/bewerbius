@@ -1,6 +1,6 @@
 # Release-Abnahme v0.5.0
 
-Kandidat: v0.5.0-rc.1. Main und Produktivsystem werden bis zur Abnahme nicht automatisch geändert. Die eigene Projektlizenz wurde als AGPL-3.0-only bestätigt; Drittanbieterpflichten bleiben zu prüfen.
+Version: v0.5.0 (funktionaler Beta-Meilenstein, vom Nutzer am 15.12.2026 bestätigt). Eine reguläre Veröffentlichung und ein Release-Tag bleiben separate Schritte. Die eigene Projektlizenz wurde als AGPL-3.0-only bestätigt; Drittanbieterpflichten bleiben zu prüfen.
 
 ## Bereits erprobt
 
@@ -11,6 +11,10 @@ Kandidat: v0.5.0-rc.1. Main und Produktivsystem werden bis zur Abnahme nicht aut
 - [x] Installationsanleitung und vorläufige Lizenzbestandsaufnahme erstellt.
 
 ## Technische Abnahme
+
+- [x] Isolierter Linux-End-to-End-Test mit GPT-6 Luna erfolgreich (Nutzerbestätigung vom 14.12.2026).
+- [x] Produktive Dokumenterstellung mit GPT-6 Luna erfolgreich (Nutzerbestätigung vom 15.12.2026).
+- [x] CI nach Modellwechsel erfolgreich (Commit 4f41692, Run 49258513305).
 
 - [x] Gesamte Python-Test-Suite mit Poppler und Schriften bestanden (CI, Commit 67819f2).
 - [x] n8n-Workflow-Tests mit simulierten Responses bestanden (CI, Commit 67819f2).
@@ -28,8 +32,10 @@ Kandidat: v0.5.0-rc.1. Main und Produktivsystem werden bis zur Abnahme nicht aut
 - [ ] Offene Drittanbieterpflichten in [licensing.md](licensing.md) abgeschlossen.
 - [ ] Sicherheitsprüfung der gepinnten Abhängigkeiten, insbesondere n8n und Docker-Basisimage.
 - [ ] Repository-Historie, Assets und Beispieldaten auf Secrets, fremde Rechte und personenbezogene Inhalte geprüft.
-- [ ] Version von 0.5.0-rc.1 auf 0.5.0 setzen; Tests erneut ausführen.
-- [ ] Pull Request prüfen und in main mergen.
+- [x] Versionsnummer im Quellcode, in der Oberfläche, in der Dokumentation und im Health-Test auf 0.5.0 setzen.
+- [ ] CI für den neuen Versionsstand erfolgreich abschließen.
+- [x] Onboarding und Modellwechsel in main integriert (PR #4 und #5).
+- [ ] Versionsänderung in main integrieren und prüfen.
 - [ ] Release-Tag v0.5.0 am tatsächlich getesteten Merge-Commit erstellen.
 - [x] Öffentliche Repo-Sichtbarkeit auf Nutzerwunsch verifiziert.
 - [ ] Regulären Release erst nach technischer und lizenzrechtlicher Abnahme veröffentlichen.
