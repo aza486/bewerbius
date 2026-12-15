@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 import pymupdf as pdf
 from pdf_engine import analyze, render, open_pdf, PDFError, areas_conflict
-from resume_sections import ResumeCategory, permits_edit, suggestions
+from resume_sections import ResumeCategory, permits_edit, suggestions, classify_candidates
 
 router=APIRouter(prefix='/editor')
 FIELDS=('company_name','company_address','company_recipient','company_street','company_postal_city','job_title','salutation','closing','date','applicant_name','applicant_email','applicant_phone','applicant_address')
@@ -44,6 +44,8 @@ class Configuration(BaseModel):
 class SplitPreview(BaseModel):
     model_config=ConfigDict(extra='forbid')
     splits:dict[str,list[StrictInt]]=Field(max_length=3000)
+class ResumeAIRequest(SplitPreview):
+    consent:bool=False
 class Trial(BaseModel):
     model_config=ConfigDict(extra='forbid')
     replacements:dict[str,str]=Field(default_factory=dict,max_length=200)
@@ -134,6 +136,28 @@ def set_config(tid:str,c:Configuration):
 def resume_suggestions(tid:str,body:SplitPreview):
     # Read-only suggestions also work for unsaved document type / split changes.
     return {'suggestions':suggestions(info(tid,body.splits))}
+
+@router.get('/resume-ai-status')
+def resume_ai_status():
+    from applications import settings
+    return {'configured':settings('BEWERBIUS_RESUME_N8N_URL') is not None}
+
+@router.post('/templates/{tid}/resume-ai-suggestions')
+def resume_ai_suggestions(tid:str,body:ResumeAIRequest):
+    from applications import settings, call_n8n, BUSY
+    if not body.consent: err('consent_required','Bitte der Übermittlung ausgewählter Lebenslauftexte an n8n und OpenAI zustimmen.')
+    cfg=settings('BEWERBIUS_RESUME_N8N_URL')
+    if cfg is None: raise HTTPException(503,dict(code='resume_not_configured',message='Der separate Lebenslauf-Webhook ist noch nicht eingerichtet. Lokale Vorschläge sind weiterhin verfügbar.'))
+    if not BUSY.acquire(blocking=False): raise HTTPException(409,dict(code='busy',message='Eine KI-Anfrage läuft bereits.'))
+    try:
+        try:
+            return {'suggestions':classify_candidates(info(tid,body.splits),lambda payload:call_n8n(payload,config=cfg))}
+        except ValueError as exc:
+            code=str(exc)
+            if code=='resume_too_large': err(code,'Zu viele oder zu lange Textbereiche für eine KI-Klassifizierung. Lokale Vorschläge verwenden.')
+            raise HTTPException(502,dict(code='resume_classification_failed',message='Ungültige KI-Klassifizierung. Keine Zuordnung übernommen.'))
+    finally:
+        BUSY.release()
 
 @router.post('/templates/{tid}/split-preview')
 def split_preview(tid:str,body:SplitPreview):
