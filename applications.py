@@ -64,8 +64,8 @@ def fail(code,message,status=422,**extra):
     event('rejected',code=code,status=status)
     raise HTTPException(status,dict(code=code,message=message,**extra))
 
-def settings():
-    url=os.getenv('BEWERBIUS_N8N_URL','').strip(); key=os.getenv('BEWERBIUS_WEBHOOK_TOKEN','').strip()
+def settings(url_var='BEWERBIUS_N8N_URL'):
+    url=os.getenv(url_var,'').strip(); key=os.getenv('BEWERBIUS_WEBHOOK_TOKEN','').strip()
     try:
         u=urlsplit(url)
         valid=u.scheme in ('http','https') and u.hostname and not u.username and not u.password and not u.query and not u.fragment and '/webhook/' in u.path and '/webhook-test/' not in u.path
@@ -77,8 +77,8 @@ def settings():
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 
-def call_n8n(payload):
-    cfg=settings()
+def call_n8n(payload, *, config=None):
+    cfg=config if config is not None else settings()
     if not cfg: fail('not_configured','n8n fehlt: Produktions-Webhook und Token in .env konfigurieren.',503)
     raw=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode()
     if len(raw)>MAX_CONTEXT: fail('context_too_large','Profil und Textbereiche sind zu umfangreich (max. 256 KiB pro KI-Auftrag).')
