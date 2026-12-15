@@ -126,12 +126,14 @@ async def diagnostics(request,call_next):
             LOG.error('bewerbius trace=%s unexpected=%s',trace,type(exc).__name__)
             response=JSONResponse({'detail':{'code':'internal_error','message':'Interner Fehler. Bitte Server-Logs prüfen.'}},status_code=500)
         response.headers['X-Bewerbius-Request-ID']=trace
-        if request.url.path.startswith(('/applications','/editor','/profiles','/analyze','/render','/preflight','/templates','/fonts')):
+        if request.url.path.startswith(('/applications','/resumes','/editor','/profiles','/analyze','/render','/preflight','/templates','/fonts')):
             LOG.info('bewerbius trace=%s method=%s route=%s status=%s duration_ms=%d',trace,request.method,getattr(request.scope.get('route'),'path','unknown'),response.status_code,int((time.monotonic()-started)*1000))
         return response
     finally: TRACE.reset(token)
 
 app.include_router(application_router)
+from resumes import router as resume_router
+app.include_router(resume_router)
 WEB=Path(__file__).resolve().parent/'web'
 app.mount('/assets',StaticFiles(directory=WEB),name='assets')
 @app.get('/',include_in_schema=False)
