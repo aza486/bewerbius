@@ -40,7 +40,7 @@ def snapshot(tid):
     cfg=Configuration.model_validate(read_config(tid))
     if cfg.document_type!='resume': fail('document_type','Bitte eine gespeicherte Lebenslaufvorlage wählen.')
     data=original(tid)
-    try: a=analyze(data,cfg.splits)
+    try: a=analyze(data,cfg.splits,resume_grouping=cfg.resume_grouping)
     except PDFError as exc: raise HTTPException(422,exc.problem)
     validate_config(cfg,a)
     idx=index(a)
@@ -142,7 +142,7 @@ def optimize(req:Optimize):
             selected=old; warning=''
             if candidates:
                 try:
-                    checks=measure_candidates(data,edit_for(r,b,old),candidates,cfg.splits)
+                    checks=measure_candidates(data,edit_for(r,b,old),candidates,cfg.splits,resume_grouping=cfg.resume_grouping)
                     for candidate,check in zip(candidates,checks):
                         if check['ok']:
                             selected=candidate
@@ -169,7 +169,7 @@ def render_review(req):
         if not safe_text(b['text'],text,r.resume_category,matched_skills(profile,b['text'])):
             fail('resume_fact_check','Text enthält nicht zulässige Fakten-, Zahlen-, Skill- oder Aufzählungsänderungen.',block_id=bid)
         edits.append(edit_for(r,b,text))
-    try: output,report=render(data,edits,cfg.splits)
+    try: output,report=render(data,edits,cfg.splits,resume_grouping=cfg.resume_grouping)
     except PDFError as exc: raise HTTPException(422,exc.problem)
     if len(output)>32*1024*1024: fail('output_too_large','PDF-Ausgabe zu groß.')
     return output,report
