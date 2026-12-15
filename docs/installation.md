@@ -1,6 +1,6 @@
-# Bewerbius – Installation und Betrieb (v0.5.0)
+# Bewerbius – Installation und Betrieb (v0.6.0-rc.1)
 
-Diese Anleitung beschreibt die lokale Windows-Komplettinstallation. Die Version 0.5.0 ist der funktionale Beta-Meilenstein; die abschließenden Freigabeprüfungen stehen noch aus. Die vorhandene Serverinstallation mit eigenem n8n ist ein separater Betriebsweg; siehe [n8n-Setup](n8n-setup.md).
+Diese Anleitung beschreibt die lokale Windows-Komplettinstallation. Der Stand 0.6.0-rc.1 ergänzt die Lebenslaufoptimierung; die praktische Abnahme steht noch aus. Die vorhandene Serverinstallation mit eigenem n8n ist ein separater Betriebsweg; siehe [n8n-Setup](n8n-setup.md).
 
 ## Voraussetzungen
 
@@ -89,3 +89,7 @@ Fehler-ID aus der Oberfläche bei Diagnose nutzen. Logs vor dem Teilen auf perso
 ## 7. Andere Betriebssysteme
 
 Die Windows-Komplettinstallation wurde im privaten Test erprobt. Linux/macOS sind technisch über Docker und bestehendes n8n möglich, aber ein gleichwertiger getesteter Komplettstarter wird in diesem Release nicht angeboten. Für vorhandene n8n-Instanzen gilt die separate Anleitung.
+
+## Upgrade auf v0.6
+
+Vor dem Update Daten und n8n-Workflow sichern. Bei Neuinstallationen richtet das Bootstrap beide Workflows ein. Bestehende Installationen behalten ihre Anschreiben-Credentials und Workflows; den separaten Lebenslauf-Workflow v1.1 gemäß [n8n-Setup](n8n-setup.md) importieren bzw. kontrolliert ersetzen. Nicht den gesamten Bootstrap erneut starten, nur um den Lebenslauf-Workflow zu ergänzen.
