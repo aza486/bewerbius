@@ -8,7 +8,7 @@ const resumeCategories={unknown:'Nicht zugeordnet',heading:'Überschrift',person
 const resumeEditable=new Set(['experience','project','skills','summary']);
 let resumeSuggestions=new Map(),resumeSelected=new Set(),resumeGrouping=false;
 const isResume=()=>$('type').value==='resume';
-function resumeReviewEligible(b,s){const r=rule(b);return !!s&&s.category!=='unknown'&&['locked','adapt'].includes(r.mode)}
+function resumeReviewEligible(b,s){const r=rule(b);return !!s&&['locked','adapt'].includes(r.mode)&&(s.category!=='unknown'||r.mode==='adapt')}
 function paintResumeReview(){
   const root=$('resumeReview'),list=$('resumeReviewList');
   root.hidden=!isResume()||!resumeSuggestions.size;
@@ -228,7 +228,7 @@ $('file').onchange=()=>{const f=$('file').files[0];$('file').value='';if(!f||!co
 $('name').oninput=change;$('type').onchange=()=>{if(resumeGrouping&&!isResume()){$('type').value='resume';setStatus('Gruppierte Lebensläufe behalten ihren Dokumenttyp.','warning');return}clearQuick();resumeSuggestions=new Map();resumePanels();change();paint();detail()};$('search').oninput=paint;
 for(const [v,t] of Object.entries(resumeCategories)){const o=make('option',t);o.value=v;$('resumeCategory').append(o)}
 $('resumeCategory').onchange=()=>{const b=current();if(b)assignResumeCategory(b,$('resumeCategory').value)};
-$('resumeAccept').onclick=()=>{const b=current();if(b&&resumeSuggestions.has(b.id))assignResumeCategory(b,resumeSuggestions.get(b.id).category)};
+$('resumeAccept').onclick=()=>{const b=current();if(b&&resumeSuggestions.has(b.id)){const s=resumeSuggestions.get(b.id);assignResumeCategory(b,s.category);if(s.recommend_adapt&&resumeCanEdit(b,rule(b))&&confirm('Empfohlene KI-Anpassung freigeben?')){rule(b).mode='adapt';change();paint();detail()}}};
 async function groupResume(){
   if(!isResume()||resumeGrouping)return;
   const updated=await(await api(ep()+'/split-preview',json('POST',{splits,resume_grouping:true}))).json();
