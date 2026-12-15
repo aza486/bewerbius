@@ -11,6 +11,10 @@
     }
     if(cv)loadTemplates();
   }
+  // One shared vacancy draft, mirrored between the existing two forms.
+  for(const [a,b] of [['applicationJob','resumeJob'],['applicationUrl','resumeUrl']]){
+    for(const [from,to] of [[a,b],[b,a]])for(const event of ['input','change'])el(from).addEventListener(event,()=>{el(to).value=el(from).value});
+  }
   el('createCover').onclick=()=>showTab(false);
   el('createResume').onclick=()=>showTab(true);
   el('navGenerate').addEventListener('click',()=>{if(!el('resumeCreatePanel').hidden)loadTemplates()});
@@ -50,7 +54,7 @@
   el('resumeTemplate').onchange=()=>{clear();describe()};
   function controls(on){
     busy=on;
-    for(const id of ['resumeTemplate','resumeJob','resumeNotes','resumeConsent','resumeSubmit','resumePreview','resumeConfirm'])el(id).disabled=on;
+    for(const id of ['resumeTemplate','resumeJob','resumeUrl','resumeNotes','resumeConsent','resumeSubmit','resumePreview','resumeConfirm'])el(id).disabled=on;
     for(const input of inputs.values())input.disabled=on;
     el('resumePrev').disabled=on||!checked||page<=1;
     el('resumeNext').disabled=on||!checked||page>=(result?.page_count||1);
@@ -95,7 +99,7 @@
     if(pending()){status('Bitte zuerst Vorlagen- und Profiländerungen speichern.','error');return}
     clear();controls(true);status('Luna optimiert die freigegebenen Beschreibungen …');
     try{
-      const r=await(await api('/resumes/optimize',json('POST',{template_id:el('resumeTemplate').value,job:el('resumeJob').value.trim(),notes:el('resumeNotes').value.trim(),consent:el('resumeConsent').checked}))).json();
+      const r=await(await api('/resumes/optimize',json('POST',{template_id:el('resumeTemplate').value,job:el('resumeJob').value.trim(),url:el('resumeUrl').value.trim(),notes:el('resumeNotes').value.trim(),consent:el('resumeConsent').checked}))).json();
       show(r);status('Vorschläge erstellt. Bitte Inhalte kontrollieren.','success');
     }catch(e){status(e.message,'error')}finally{controls(false)}
     if(result)await preview(1);
