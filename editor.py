@@ -41,9 +41,11 @@ class Configuration(BaseModel):
     document_type:Literal['cover_letter','resume','other']='cover_letter'
     rules:list[Rule]=Field(max_length=3000)
     splits:dict[str,list[StrictInt]]=Field(default_factory=dict,max_length=3000)
+    resume_grouping:bool=False
 class SplitPreview(BaseModel):
     model_config=ConfigDict(extra='forbid')
     splits:dict[str,list[StrictInt]]=Field(max_length=3000)
+    resume_grouping:bool=False
 class ResumeAIRequest(SplitPreview):
     consent:bool=False
 class Trial(BaseModel):
@@ -63,9 +65,12 @@ def safe_id(tid):
     return tid
 
 def config_path(tid): return data_dir()/(safe_id(tid)+'.json')
-def info(tid,splits=None):
-    if splits is None: splits=Configuration.model_validate(read_config(tid)).splits
-    try: return analyze(original(tid),splits)
+def info(tid,splits=None,*,resume_grouping=None):
+    if splits is None:
+        c=Configuration.model_validate(read_config(tid))
+        splits=c.splits
+        if resume_grouping is None: resume_grouping=c.document_type=='resume' and c.resume_grouping
+    try: return analyze(original(tid),splits,resume_grouping=bool(resume_grouping))
     except PDFError as e: raise HTTPException(422,e.problem)
 
 def index(a): return {b['id']:(p,b) for p in a['pages'] for b in p['blocks']}
@@ -77,6 +82,7 @@ def read_config(tid):
 def err(code,message,bid=None): raise HTTPException(422,dict(code=code,message=message,block_id=bid))
 
 def validate_config(c,a):
+    if c.resume_grouping and c.document_type!='resume': err('invalid_resume_grouping','Nur Lebensläufe unterstützen die Aufzählungsgruppierung.')
     idx=index(a); used=set(); areas=[]
     for r in c.rules:
         bid=r.block_id
@@ -121,13 +127,14 @@ def requirements(): return {'cover_letter':list(REQUIRED_FIELDS)}
 @router.get('/templates/{tid}/readiness')
 def template_readiness(tid:str):
     c=Configuration.model_validate(read_config(tid))
-    return readiness(validate_config(c,info(tid,c.splits)))
+    return readiness(validate_config(c,info(tid,c.splits,resume_grouping=c.resume_grouping)))
 
 @router.put('/templates/{tid}/config')
 def set_config(tid:str,c:Configuration):
     if c.document_type not in ('cover_letter','resume'):
         err('invalid_document_type','Bitte Anschreiben oder Lebenslauf als Dokumenttyp wählen.')
-    validate_config(c,info(tid,c.splits)); value=c.model_dump(mode='json')
+    validate_config(c,info(tid,c.splits,resume_grouping=c.resume_grouping)); value=c.model_dump(mode='json')
+    if not value['resume_grouping']: value.pop('resume_grouping')
     for rule in value['rules']:
         if rule['resume_category'] is None: rule.pop('resume_category')
     atomic(config_path(tid),value); return value
@@ -135,7 +142,7 @@ def set_config(tid:str,c:Configuration):
 @router.post('/templates/{tid}/resume-suggestions')
 def resume_suggestions(tid:str,body:SplitPreview):
     # Read-only suggestions also work for unsaved document type / split changes.
-    return {'suggestions':suggestions(info(tid,body.splits))}
+    return {'suggestions':suggestions(info(tid,body.splits,resume_grouping=body.resume_grouping))}
 
 @router.get('/resume-ai-status')
 def resume_ai_status():
@@ -151,7 +158,7 @@ def resume_ai_suggestions(tid:str,body:ResumeAIRequest):
     if not BUSY.acquire(blocking=False): raise HTTPException(409,dict(code='busy',message='Eine KI-Anfrage läuft bereits.'))
     try:
         try:
-            return {'suggestions':classify_candidates(info(tid,body.splits),lambda payload:call_n8n(payload,config=cfg))}
+            return {'suggestions':classify_candidates(info(tid,body.splits,resume_grouping=body.resume_grouping),lambda payload:call_n8n(payload,config=cfg))}
         except ValueError as exc:
             code=str(exc)
             if code=='resume_too_large': err(code,'Zu viele oder zu lange Textbereiche für eine KI-Klassifizierung. Lokale Vorschläge verwenden.')
@@ -161,7 +168,7 @@ def resume_ai_suggestions(tid:str,body:ResumeAIRequest):
 
 @router.post('/templates/{tid}/split-preview')
 def split_preview(tid:str,body:SplitPreview):
-    return info(tid,body.splits)
+    return info(tid,body.splits,resume_grouping=body.resume_grouping)
 @router.get('/templates/{tid}/pages/{page_number}.png')
 def preview(tid:str,page_number:int):
     try:
@@ -172,7 +179,7 @@ def preview(tid:str,page_number:int):
     except PDFError as e: raise HTTPException(422,e.problem)
 
 def trial_edits(tid,trial,c=None):
-    c=c or Configuration.model_validate(read_config(tid)); a=info(tid,c.splits); c=validate_config(c,a); rules={r.block_id:r for r in c.rules}; idx=index(a)
+    c=c or Configuration.model_validate(read_config(tid)); a=info(tid,c.splits,resume_grouping=c.resume_grouping); c=validate_config(c,a); rules={r.block_id:r for r in c.rules}; idx=index(a)
     for bid,text in trial.replacements.items():
         if bid not in rules or rules[bid].mode=='locked' or not idx[bid][1]['editable']: err('locked_block','Nicht zur Bearbeitung freigegeben.',bid)
         if len(text)>20000: err('invalid_text','Text zu lang.',bid)
@@ -189,12 +196,12 @@ def trial_edits(tid,trial,c=None):
 def editor_preflight(tid:str,trial:Trial):
     try:
         c=Configuration.model_validate(read_config(tid))
-        _,report=render(original(tid),trial_edits(tid,trial,c),c.splits); return {'ok':True,'blocks':report}
+        _,report=render(original(tid),trial_edits(tid,trial,c),c.splits,resume_grouping=c.document_type=='resume' and c.resume_grouping); return {'ok':True,'blocks':report}
     except PDFError as e: return {'ok':False,'problem':e.problem}
 @router.post('/templates/{tid}/render')
 def editor_render(tid:str,trial:Trial):
     try:
         c=Configuration.model_validate(read_config(tid))
-        data,_=render(original(tid),trial_edits(tid,trial,c),c.splits)
+        data,_=render(original(tid),trial_edits(tid,trial,c),c.splits,resume_grouping=c.document_type=='resume' and c.resume_grouping)
     except PDFError as e: raise HTTPException(422,e.problem)
     return Response(data,media_type='application/pdf',headers={'Content-Disposition':'attachment; filename="application.pdf"','Cache-Control':'no-store'})

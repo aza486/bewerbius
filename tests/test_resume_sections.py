@@ -146,7 +146,7 @@ def test_ai_classification_review_and_consent(tmp_path,monkeypatch):
         assert payload['action']=='classify_resume'
         assert all('Bauform GmbH' not in row['text'] and '2023 - heute' not in row['text'] for row in payload['blocks'])
         return {'version':1,'action':'classify_resume','blocks':[
-            {'block_id':row['block_id'],'category':'personal' if row['text']=='Mark Lertus' else 'experience'}
+            {'block_id':row['block_id'],'category':'personal' if row['text']=='Mark Lertus' else 'experience','recommend_adapt':row['text']!='Mark Lertus'}
             for row in payload['blocks']]}
     monkeypatch.setattr(applications,'call_n8n',mock)
     assert c.post(b+'/resume-ai-suggestions',json={'splits':{}}).status_code==422
@@ -156,6 +156,8 @@ def test_ai_classification_review_and_consent(tmp_path,monkeypatch):
     assert res.status_code==200,res.text
     rows={x['block_id']:x for x in res.json()['suggestions']}
     assert rows[find(a,'Mark Lertus')['id']]['category']=='personal'
+    assert rows[find(a,'Mark Lertus')['id']]['recommend_adapt'] is False
+    assert rows[find(a,'- Technische Dokumentation')['id']]['recommend_adapt'] is True
     assert rows[find(a,'Bauform GmbH')['id']]['source']=='local'
     assert rows[find(a,'- Technische Dokumentation')['id']]['source']=='ai'
     assert c.get(b+'/config').json()['rules']==[]
@@ -178,3 +180,41 @@ def test_ai_classification_rejects_bad_response(tmp_path,monkeypatch):
         assert c.get(b+'/config').json()['rules']==[]
     monkeypatch.delenv('BEWERBIUS_RESUME_N8N_URL')
     assert c.post(b+'/resume-ai-suggestions',json={'splits':{},'consent':True}).status_code==503
+
+
+def test_wrapped_bullet_grouping(tmp_path,monkeypatch):
+    with pdf.open() as doc:
+        p=doc.new_page(width=595,height=842)
+        indent=pdf.get_text_length('- ',fontname='helv',fontsize=11)
+        p.insert_text((50,80),'BERUFSERFAHRUNG',fontsize=12)
+        p.insert_text((50,120),'- Technische Dokumentation und',fontsize=11)
+        p.insert_text((50+indent,137),'Planung von Projekten',fontsize=11)
+        p.insert_text((50,175),'- Weitere Aufgaben',fontsize=11)
+        p.insert_text((330,137),'Andere Spalte',fontsize=11)
+        data=doc.tobytes()
+    c,a,b=setup(tmp_path,monkeypatch,data)
+    plain_ids={x['id'] for p in a['pages'] for x in p['blocks']}
+    r=c.post(b+'/split-preview',json={'splits':{},'resume_grouping':True})
+    assert r.status_code==200,r.text
+    grouped=r.json()
+    block=find(grouped,'- Technische Dokumentation und\nPlanung von Projekten')
+    assert len(block['resume_parts'])==2
+    assert set(block['resume_parts'])<=plain_ids
+    assert block['line_origins'][1][0]>block['line_origins'][0][0]
+    assert block['id'] not in plain_ids
+    assert find(grouped,'Andere Spalte')['id']==find(a,'Andere Spalte')['id']
+    cfg={'name':'CV','document_type':'resume','resume_grouping':True,'rules':[{'block_id':block['id'],'mode':'adapt','resume_category':'experience'}]}
+    r=c.put(b+'/config',json=cfg)
+    assert r.status_code==200,r.text
+    assert c.get('/templates/'+a['template_id']).json()==grouped
+    replacement='- Technische Dokumentation\nProjektplanung'
+    r=c.post(b+'/render',json={'replacements':{block['id']:replacement}})
+    assert r.status_code==200,r.text if r.status_code!=200 else ''
+    with pdf.open(stream=r.content,filetype='pdf') as doc:
+        assert 'Andere Spalte' in doc[0].get_text()
+        assert 'Weitere Aufgaben' in doc[0].get_text()
+        assert 'Projektplanung' in doc[0].get_text()
+        words=doc[0].get_text('words')
+        origin=next(w for w in words if w[4]=='Projektplanung')
+        assert abs(origin[0]-block['line_origins'][1][0])<.2
+    assert c.get('/templates/'+a['template_id']+'/pdf').content==data

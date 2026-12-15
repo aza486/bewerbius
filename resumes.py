@@ -22,6 +22,7 @@ class Optimize(BaseModel):
     template_id:str=Field(pattern=r'^[a-f0-9]{64}$')
     job:str=Field(min_length=80,max_length=18000)
     notes:str=Field(default='',max_length=4000)
+    url:str=Field(default='',max_length=2000)
     consent:bool=False
 
 class Review(BaseModel):
@@ -40,7 +41,7 @@ def snapshot(tid):
     cfg=Configuration.model_validate(read_config(tid))
     if cfg.document_type!='resume': fail('document_type','Bitte eine gespeicherte Lebenslaufvorlage wählen.')
     data=original(tid)
-    try: a=analyze(data,cfg.splits)
+    try: a=analyze(data,cfg.splits,resume_grouping=cfg.resume_grouping)
     except PDFError as exc: raise HTTPException(422,exc.problem)
     validate_config(cfg,a)
     idx=index(a)
@@ -122,6 +123,14 @@ def status():
 def optimize(req:Optimize):
     if not req.consent: fail('consent_required','Bitte der Datenübermittlung an n8n und OpenAI zustimmen.')
     if len(req.job.strip())<80 or invalid_chars(req.job,True) or invalid_chars(req.notes,True): fail('invalid_job','Bitte eine gültige Stellenbeschreibung angeben.')
+    if req.url:
+        from urllib.parse import urlsplit
+        try:
+            u=urlsplit(req.url)
+            valid=u.scheme in ('https','http') and bool(u.hostname) and not u.username and not u.password and not invalid_chars(req.url) and not any(ch.isspace() for ch in req.url)
+            _=u.port
+        except ValueError: valid=False
+        if not valid: fail('invalid_url','Bitte eine gültige öffentliche Stellen-URL (HTTP/HTTPS) angeben.')
     config=settings('BEWERBIUS_RESUME_N8N_URL')
     if config is None: fail('resume_not_configured','Lebenslauf-Webhook fehlt. Bitte BEWERBIUS_RESUME_N8N_URL konfigurieren.',503)
     if not BUSY.acquire(blocking=False): fail('busy','Eine KI-Anfrage läuft bereits.',409)
@@ -132,7 +141,7 @@ def optimize(req:Optimize):
         for bid,r in active.items():
             b=idx[bid][1]
             blocks.append(dict(block_id=bid,category=r.resume_category,text=b['text'],max_characters=min(20000,max(1,b['estimated_characters'])),matched_skills=matched_skills(profile,b['text']),instruction=r.instruction))
-        payload=dict(version=1,action='optimize_resume',job=req.job,notes=req.notes,blocks=blocks)
+        payload=dict(version=1,action='optimize_resume',job=req.job,url=req.url,notes=req.notes,blocks=blocks)
         if len(json.dumps(payload,ensure_ascii=False).encode())>160000: fail('resume_too_large','Zu viele Textdaten für einen KI-Auftrag.')
         reply=parse_reply(call_n8n(payload,config=config),active)
         results=[]
@@ -142,7 +151,7 @@ def optimize(req:Optimize):
             selected=old; warning=''
             if candidates:
                 try:
-                    checks=measure_candidates(data,edit_for(r,b,old),candidates,cfg.splits)
+                    checks=measure_candidates(data,edit_for(r,b,old),candidates,cfg.splits,resume_grouping=cfg.resume_grouping)
                     for candidate,check in zip(candidates,checks):
                         if check['ok']:
                             selected=candidate
@@ -169,7 +178,7 @@ def render_review(req):
         if not safe_text(b['text'],text,r.resume_category,matched_skills(profile,b['text'])):
             fail('resume_fact_check','Text enthält nicht zulässige Fakten-, Zahlen-, Skill- oder Aufzählungsänderungen.',block_id=bid)
         edits.append(edit_for(r,b,text))
-    try: output,report=render(data,edits,cfg.splits)
+    try: output,report=render(data,edits,cfg.splits,resume_grouping=cfg.resume_grouping)
     except PDFError as exc: raise HTTPException(422,exc.problem)
     if len(output)>32*1024*1024: fail('output_too_large','PDF-Ausgabe zu groß.')
     return output,report
