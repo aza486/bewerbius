@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 20
     env:
       BEWERBIUS_N8N_URL: ""
+      BEWERBIUS_RESUME_N8N_URL: ""
       BEWERBIUS_WEBHOOK_TOKEN: ""
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
