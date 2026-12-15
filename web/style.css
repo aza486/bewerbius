@@ -92,3 +92,6 @@ button,.upload{background:#25252a;border-color:#494950}.primary,.upload{backgrou
 .review-field.layout-issue{border-color:#b96868;background:#352127}
 .layout-issue-meta{font-size:12px;color:#ffb5b5;font-weight:600}
 .review-regenerate{margin-top:8px;white-space:normal}
+
+/* Resume suggestions are reviewed in a bounded list; manual tools stay collapsed. */
+.resume-review-list{max-height:280px;overflow:auto;display:grid;gap:6px;margin:8px 0}.resume-review-row{display:flex;align-items:flex-start;gap:8px;border:1px solid var(--line);border-radius:5px;padding:8px}.resume-review-row input{width:auto;flex:none;margin-top:3px}.resume-review-row span{min-width:0;overflow-wrap:anywhere;display:block}.resume-review-row small{display:block;color:var(--muted)}#resumeReview>button{margin-top:8px}#resumeQuick{margin-top:8px}

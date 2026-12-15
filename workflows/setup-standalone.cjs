@@ -7,6 +7,7 @@ const { execFileSync } = require('node:child_process');
 
 const ids = {
   workflow: 'BewerbiusFlow001',
+  resume: 'BewerbiusResume01',
   header: 'BewerbiusHead001',
   bearer: 'BewerbiusOpen001',
 };
@@ -42,14 +43,19 @@ async function main() {
   console.log('OpenAI model access: OK');
 
   stage = 'workflow validation';
-  const w = JSON.parse(fs.readFileSync(path.join(__dirname, 'bewerbius-v1.json'), 'utf8'));
-  w.id = ids.workflow;
+  const definitions = [
+    ['bewerbius-v1.json',ids.workflow,'bewerbius-v1',5],
+    ['bewerbius-resume-v1.json',ids.resume,'bewerbius-resume-v1',1],
+  ];
+  const workflows = definitions.map(([file,id,webhook,requestCount]) => {
+  const w = JSON.parse(fs.readFileSync(path.join(__dirname,file), 'utf8'));
+  w.id = id;
   w.active = false;
   w.pinData = {};
   let webhooks = 0, requests = 0;
   for (const n of w.nodes) {
     if (n.type === 'n8n-nodes-base.webhook') {
-      if (n.parameters.path !== 'bewerbius-v1' || n.parameters.authentication !== 'headerAuth')
+      if (n.parameters.path !== webhook || n.parameters.authentication !== 'headerAuth')
         throw new Error('Unexpected webhook');
       n.credentials = { httpHeaderAuth: header };
       webhooks++;
@@ -63,7 +69,9 @@ async function main() {
       requests++;
     }
   }
-  if (webhooks !== 1 || requests !== 5) throw new Error('Unexpected node count');
+  if (webhooks !== 1 || requests !== requestCount) throw new Error('Unexpected node count');
+  return w;
+  });
 
   // Use container shared memory, not a bind mount or persistent volume.
   // The decrypted credential file is transient and mode 0600.
@@ -77,7 +85,7 @@ async function main() {
       { ...header, type: 'httpHeaderAuth', data: { name: 'X-Bewerbius-Token', value: token } },
       { ...bearer, type: 'httpBearerAuth', data: { token: apiKey } },
     ]), { mode: 0o600 });
-    fs.writeFileSync(workflowPath, JSON.stringify([w]), { mode: 0o600 });
+    fs.writeFileSync(workflowPath, JSON.stringify(workflows), { mode: 0o600 });
 
     stage = 'credential import';
     cli('import:credentials', '--input=' + credentialsPath);
@@ -89,7 +97,7 @@ async function main() {
     console.log('Workflow import: OK');
 
     stage = 'workflow publication';
-    cli('publish:workflow', '--id=' + ids.workflow);
+    for (const w of workflows) cli('publish:workflow', '--id=' + w.id);
     console.log('Workflow publication: OK');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

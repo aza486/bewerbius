@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from pdf_engine import analyze,render,PDFError,MAX_BYTES
 from font_library import catalogue,save_font,delete_font,FontError,MAX_FONT_BYTES
 
-VERSION='0.5.0'
+VERSION='0.6.0-rc.1'
 app=FastAPI(title='Bewerbius – PDF Engine',version=VERSION)
 DATA=Path(os.environ.get('TEMPLATE_DIR','data/templates'))
 class Edit(BaseModel):
@@ -38,7 +38,7 @@ def save(data):
     return result
 
 @app.get('/health')
-def health(): return {'ok':True,'version':VERSION,'phase':4}
+def health(): return {'ok':True,'version':VERSION,'phase':5}
 
 @app.post('/analyze',openapi_extra={'requestBody':{'required':True,'content':{'application/pdf':{'schema':{'type':'string','format':'binary'}}}}})
 async def upload(request:Request):
@@ -85,8 +85,14 @@ def delete_template(tid:str):
     return {'ok':True}
 
 def do_render(req):
-    from editor import Configuration, read_config
+    from editor import Configuration, read_config, info, validate_config, err
     c=Configuration.model_validate(read_config(req.template_id))
+    if c.document_type=='resume':
+        validate_config(c,info(req.template_id,c.splits))
+        allowed={r.block_id for r in c.rules if r.mode in ('manual','adapt')}
+        for edit in req.edits:
+            if edit.block_id not in allowed:
+                err('resume_protected','Lebenslauf: Textbereich nicht zur Bearbeitung freigegeben.',edit.block_id)
     return render(get_data(req.template_id),[e.model_dump(exclude_none=True) for e in req.edits],c.splits)
 @app.post('/preflight')
 def preflight(req:RenderRequest):
@@ -120,12 +126,14 @@ async def diagnostics(request,call_next):
             LOG.error('bewerbius trace=%s unexpected=%s',trace,type(exc).__name__)
             response=JSONResponse({'detail':{'code':'internal_error','message':'Interner Fehler. Bitte Server-Logs prüfen.'}},status_code=500)
         response.headers['X-Bewerbius-Request-ID']=trace
-        if request.url.path.startswith(('/applications','/editor','/profiles','/analyze','/render','/preflight','/templates','/fonts')):
+        if request.url.path.startswith(('/applications','/resumes','/editor','/profiles','/analyze','/render','/preflight','/templates','/fonts')):
             LOG.info('bewerbius trace=%s method=%s route=%s status=%s duration_ms=%d',trace,request.method,getattr(request.scope.get('route'),'path','unknown'),response.status_code,int((time.monotonic()-started)*1000))
         return response
     finally: TRACE.reset(token)
 
 app.include_router(application_router)
+from resumes import router as resume_router
+app.include_router(resume_router)
 WEB=Path(__file__).resolve().parent/'web'
 app.mount('/assets',StaticFiles(directory=WEB),name='assets')
 @app.get('/',include_in_schema=False)

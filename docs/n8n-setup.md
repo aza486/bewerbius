@@ -84,3 +84,9 @@ docker compose logs --since 15m pdf-engine | grep 'bewerbius trace='
 Die Fehler-ID aus der Oberfläche entspricht der Trace-ID. Logs vor Weitergabe auf vertrauliche Informationen prüfen. Bei echten Testbewerbungen können API-Kosten entstehen.
 
 Ältere Workflow-Anleitungen bleiben über die Git-Historie nachvollziehbar. Diese Anleitung beschreibt v1.10; keine pauschalen Aussagen über historische Versionen auf aktuelle Releases übertragen.
+
+## 6. Lebenslauf-Workflow v1.1 (v0.6)
+
+Den separaten Workflow `workflows/bewerbius-resume-v1.json` importieren. Falls v1.0 bereits eingerichtet wurde, diesen sichern und deaktivieren; genau ein veröffentlichter Workflow mit Pfad `bewerbius-resume-v1`. Den bestehenden Anschreiben-Workflow unverändert lassen. Im Node Lebenslauf Webhook dasselbe Header-Auth-Credential wie beim Anschreiben auswählen, im einzigen HTTP Request Node dasselbe HTTP-Bearer-Auth-Credential. Speichern und veröffentlichen. Ausführungsspeicherung auslassen.
+
+In der vorhandenen .env ergänzen: `BEWERBIUS_RESUME_N8N_URL=http://n8n:5678/webhook/bewerbius-resume-v1` (Host und Basis-Pfad analog zur bestehenden Anschreiben-URL; kein neuer Token nötig). Standalone Compose setzt diese URL automatisch. Backend neu bauen und `/resumes/status` prüfen; configured:true bestätigt nur die Konfiguration. KI-Erkennung und Optimierung mit fiktiven Daten testen. Beide nutzen denselben separaten CV-Webhook mit unterschiedlichen Aktionen (`classify_resume`, `optimize_resume`). Keine automatischen Änderungen an n8n-Daten durch das Backend.

@@ -80,9 +80,11 @@ def test_preconditions(setup,monkeypatch):
     monkeypatch.setattr(app,'call_n8n',no)
     assert generate(c,{**p,'consent':False}).json()['detail']['code']=='consent_required'
     assert generate(c,{**p,'company_street':'Straße 1'}).json()['detail']['code']=='partial_address'
-    cfg['document_type']='resume';c.put('/editor/templates/'+p['template_id']+'/config',json=cfg)
+    assert c.put('/editor/templates/'+p['template_id']+'/config',json={**cfg,'document_type':'resume'}).status_code==422
+    assert c.put('/editor/templates/'+p['template_id']+'/config',json={**cfg,'document_type':'resume','rules':[]}).status_code==200
     assert generate(c,p).json()['detail']['code']=='document_type'
-    cfg['document_type']='cover_letter';c.put('/editor/templates/'+p['template_id']+'/config',json=cfg);c.delete('/profiles/current')
+    assert c.put('/editor/templates/'+p['template_id']+'/config',json=cfg).status_code==200
+    c.delete('/profiles/current')
     assert generate(c,p).json()['detail']['code']=='profile_missing'
     monkeypatch.delenv('BEWERBIUS_WEBHOOK_TOKEN');assert c.get('/applications/status').json()['configured'] is False;assert generate(c,p).status_code==503
 

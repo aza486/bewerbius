@@ -18,6 +18,7 @@ if (!fs.existsSync(python)) {
 const env = {...process.env,
   TEMPLATE_DIR:path.join(root,'data','editor-preview','templates'),
   BEWERBIUS_N8N_URL:'',
+  BEWERBIUS_RESUME_N8N_URL:'',
   BEWERBIUS_WEBHOOK_TOKEN:'',
   PYTHONDONTWRITEBYTECODE:'1'
 };

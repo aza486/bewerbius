@@ -20,9 +20,10 @@ def test_assets_preview(tmp_path,monkeypatch):
 
 def test_config_persist_delete(tmp_path,monkeypatch):
     c,a,b=setup(tmp_path,monkeypatch)
-    config={'name':'Test','document_type':'resume','rules':[{'block_id':EDIT['block_id'],'mode':'adapt','instruction':'Individuell'}]}
+    config={'name':'Test','document_type':'resume','rules':[{'block_id':EDIT['block_id'],'mode':'locked','resume_category':'unknown','instruction':'Individuell'}]}
     assert c.put(b+'/config',json=config).status_code==200
     assert c.get(b+'/config').json()['rules'][0]['instruction']=='Individuell'
+    assert c.get(b+'/config').json()['rules'][0]['resume_category']=='unknown'
     assert c.get('/editor/templates').json()[0]['name']=='Test'
     c.delete('/templates/'+a['template_id']); assert not list(tmp_path.iterdir())
 
