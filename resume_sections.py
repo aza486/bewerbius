@@ -81,3 +81,35 @@ def suggestions(analysis):
                 'editable_candidate': bool(block['editable'] and category in EDITABLE),
             })
     return result
+
+
+def classify_candidates(analysis, call):
+    """Use AI only for ambiguous or potentially editable text. No PDF/profile upload."""
+    local = suggestions(analysis)
+    by_id = {row['block_id']: row for row in local}
+    candidates = []
+    for page in analysis['pages']:
+        for block in page['blocks']:
+            row = by_id[block['id']]
+            row['source'] = 'local'
+            if block['editable'] and row['category'] in EDITABLE | {'unknown'}:
+                candidates.append({'block_id':block['id'],'page':page['page'],'text':block['text']})
+    if not candidates:
+        return local
+    if len(candidates)>200 or sum(len(b['text']) for b in candidates)>80000:
+        raise ValueError('resume_too_large')
+    reply = call({'version':1,'action':'classify_resume','blocks':candidates})
+    if not isinstance(reply,dict) or reply.get('version')!=1 or reply.get('action')!='classify_resume' or not isinstance(reply.get('blocks'),list):
+        raise ValueError('invalid_response')
+    expected = {b['block_id'] for b in candidates}
+    for item in reply['blocks']:
+        if not isinstance(item,dict) or set(item)!={'block_id','category'}:
+            raise ValueError('invalid_row')
+        bid, category = item['block_id'], item['category']
+        if not isinstance(bid,str) or not isinstance(category,str) or bid not in expected or category not in CATEGORIES:
+            raise ValueError('invalid_category')
+        expected.remove(bid)
+        by_id[bid].update(category=category,editable_candidate=category in EDITABLE,source='ai')
+    if expected:
+        raise ValueError('missing_blocks')
+    return local
