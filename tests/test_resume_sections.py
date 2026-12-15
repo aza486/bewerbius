@@ -149,10 +149,10 @@ def test_ai_classification_review_and_consent(tmp_path,monkeypatch):
             {'block_id':row['block_id'],'category':'personal' if row['text']=='Mark Lertus' else 'experience'}
             for row in payload['blocks']]}
     monkeypatch.setattr(applications,'call_n8n',mock)
-    assert c.post(b+'/resume-ai-suggestions',json={}).status_code==422
+    assert c.post(b+'/resume-ai-suggestions',json={'splits':{}}).status_code==422
     assert not calls
     assert c.get('/editor/resume-ai-status').json()=={'configured':True}
-    res=c.post(b+'/resume-ai-suggestions',json={'consent':True})
+    res=c.post(b+'/resume-ai-suggestions',json={'splits':{},'consent':True})
     assert res.status_code==200,res.text
     rows={x['block_id']:x for x in res.json()['suggestions']}
     assert rows[find(a,'Mark Lertus')['id']]['category']=='personal'
@@ -173,8 +173,8 @@ def test_ai_classification_rejects_bad_response(tmp_path,monkeypatch):
         {'version':1,'action':'classify_resume','blocks':[{'block_id':find(a,'Mark Lertus')['id'],'category':'personal','text':'extra'}]},
     ]:
         monkeypatch.setattr(applications,'call_n8n',lambda payload,config:result)
-        r=c.post(b+'/resume-ai-suggestions',json={'consent':True})
+        r=c.post(b+'/resume-ai-suggestions',json={'splits':{},'consent':True})
         assert r.status_code==502,r.text
         assert c.get(b+'/config').json()['rules']==[]
     monkeypatch.delenv('BEWERBIUS_RESUME_N8N_URL')
-    assert c.post(b+'/resume-ai-suggestions',json={'consent':True}).status_code==503
+    assert c.post(b+'/resume-ai-suggestions',json={'splits':{},'consent':True}).status_code==503
