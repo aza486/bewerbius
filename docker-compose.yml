@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       BEWERBIUS_N8N_URL: ${BEWERBIUS_N8N_URL:-}
+      BEWERBIUS_RESUME_N8N_URL: ${BEWERBIUS_RESUME_N8N_URL:-}
       BEWERBIUS_WEBHOOK_TOKEN: ${BEWERBIUS_WEBHOOK_TOKEN:-}
     ports:
       - "127.0.0.1:18084:8020"
