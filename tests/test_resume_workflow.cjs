@@ -22,3 +22,13 @@ assert.deepEqual(run(validate,reply(good)).blocks,good);
 for(const bad of [[],[good[0],good[0]],[good[0],{...good[1],category:'invalid'}],[good[0],{...good[1],text:'unexpected'}]])assert.throws(()=>run(validate,reply(bad)));
 assert.throws(()=>run(prepare,{body:{...p,blocks:[p.blocks[0],p.blocks[0]]}}));
 console.log('Resume workflow classification tests passed.');
+
+const optimization={version:1,action:'optimize_resume',job:'Wir suchen eine Person für technische Planung, Dokumentation und Projektkoordination im Team.',notes:'',blocks:[{block_id:'p1-b002',category:'experience',text:'- Planung',max_characters:20,matched_skills:[],instruction:''}]};
+const opt=run(prepare,{body:optimization});
+assert.equal(opt.apiBody.model,'gpt-6-luna');
+assert.equal(opt.apiBody.text.format.name,'resume_optimization');
+const optGood=[{block_id:'p1-b002',text:'- Planung',short_text:'- Planung',reason:'Relevant'}];
+assert.equal(run(validate,reply(optGood)).action,'optimize_resume');
+assert.throws(()=>run(validate,reply([])));
+assert.throws(()=>run(prepare,{body:{...optimization,blocks:[{...optimization.blocks[0],category:'employer'}]}}));
+console.log('Resume optimization workflow tests passed.');
