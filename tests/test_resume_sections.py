@@ -132,3 +132,49 @@ def test_non_text_pdf_rejected(tmp_path,monkeypatch):
     r=TestClient(server.app).post('/analyze',content=data)
     assert r.status_code==422
     assert r.json()['detail']['code']=='no_text'
+
+
+def test_ai_classification_review_and_consent(tmp_path,monkeypatch):
+    import applications
+    c,a,b=setup(tmp_path,monkeypatch,fixture())
+    monkeypatch.setenv('BEWERBIUS_RESUME_N8N_URL','http://n8n:5678/webhook/bewerbius-resume-v1')
+    monkeypatch.setenv('BEWERBIUS_WEBHOOK_TOKEN','x'*32)
+    calls=[]
+    def mock(payload, *, config):
+        calls.append(payload)
+        assert config[0].endswith('/bewerbius-resume-v1')
+        assert payload['action']=='classify_resume'
+        assert all('Bauform GmbH' not in row['text'] and '2023 - heute' not in row['text'] for row in payload['blocks'])
+        return {'version':1,'action':'classify_resume','blocks':[
+            {'block_id':row['block_id'],'category':'personal' if row['text']=='Mark Lertus' else 'experience'}
+            for row in payload['blocks']]}
+    monkeypatch.setattr(applications,'call_n8n',mock)
+    assert c.post(b+'/resume-ai-suggestions',json={}).status_code==422
+    assert not calls
+    assert c.get('/editor/resume-ai-status').json()=={'configured':True}
+    res=c.post(b+'/resume-ai-suggestions',json={'consent':True})
+    assert res.status_code==200,res.text
+    rows={x['block_id']:x for x in res.json()['suggestions']}
+    assert rows[find(a,'Mark Lertus')['id']]['category']=='personal'
+    assert rows[find(a,'Bauform GmbH')['id']]['source']=='local'
+    assert rows[find(a,'- Technische Dokumentation')['id']]['source']=='ai'
+    assert c.get(b+'/config').json()['rules']==[]
+    assert len(calls)==1
+
+def test_ai_classification_rejects_bad_response(tmp_path,monkeypatch):
+    import applications
+    c,a,b=setup(tmp_path,monkeypatch,fixture())
+    monkeypatch.setenv('BEWERBIUS_RESUME_N8N_URL','http://n8n:5678/webhook/bewerbius-resume-v1')
+    monkeypatch.setenv('BEWERBIUS_WEBHOOK_TOKEN','x'*32)
+    for result in [
+        {'version':1,'action':'classify_resume','blocks':[]},
+        {'version':1,'action':'classify_resume','blocks':[{'block_id':'p1-b999','category':'skills'}]},
+        {'version':1,'action':'classify_resume','blocks':[{'block_id':find(a,'Mark Lertus')['id'],'category':[]}]},
+        {'version':1,'action':'classify_resume','blocks':[{'block_id':find(a,'Mark Lertus')['id'],'category':'personal','text':'extra'}]},
+    ]:
+        monkeypatch.setattr(applications,'call_n8n',lambda payload,config:result)
+        r=c.post(b+'/resume-ai-suggestions',json={'consent':True})
+        assert r.status_code==502,r.text
+        assert c.get(b+'/config').json()['rules']==[]
+    monkeypatch.delenv('BEWERBIUS_RESUME_N8N_URL')
+    assert c.post(b+'/resume-ai-suggestions',json={'consent':True}).status_code==503
