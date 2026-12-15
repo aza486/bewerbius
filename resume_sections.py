@@ -103,13 +103,15 @@ def classify_candidates(analysis, call):
         raise ValueError('invalid_response')
     expected = {b['block_id'] for b in candidates}
     for item in reply['blocks']:
-        if not isinstance(item,dict) or set(item)!={'block_id','category'}:
+        if not isinstance(item,dict) or set(item) not in ({'block_id','category'},{'block_id','category','recommend_adapt'}):
             raise ValueError('invalid_row')
         bid, category = item['block_id'], item['category']
         if not isinstance(bid,str) or not isinstance(category,str) or bid not in expected or category not in CATEGORIES:
             raise ValueError('invalid_category')
         expected.remove(bid)
-        by_id[bid].update(category=category,editable_candidate=category in EDITABLE,source='ai')
+        recommendation=item.get('recommend_adapt',False)
+        if type(recommendation) is not bool: raise ValueError('invalid_recommendation')
+        by_id[bid].update(category=category,editable_candidate=category in EDITABLE,source='ai',recommend_adapt=recommendation and category in EDITABLE)
     if expected:
         raise ValueError('missing_blocks')
     return local
