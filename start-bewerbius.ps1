@@ -21,7 +21,7 @@ try {
         $osType = & docker info --format '{{.OSType}}'
         if ($LASTEXITCODE -ne 0 -or "$osType" -ne 'linux') { throw 'Engine unavailable' }
     } catch { throw 'Docker Engine nicht erreichbar oder Windows-Container aktiv. Docker Desktop starten, WSL 2 aktualisieren und Linux-Container verwenden.' }
-    foreach ($required in @('compose.standalone.yml','Dockerfile','setup-dev.ps1','workflows/setup-owner.cjs','workflows/bewerbius-v1.json','workflows/check-webhook.py','web/index.html')) {
+    foreach ($required in @('compose.standalone.yml','Dockerfile','setup-dev.ps1','workflows/setup-owner.cjs','workflows/bewerbius-v1.json','workflows/bewerbius-resume-v1.json','workflows/check-webhook.py','web/index.html')) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
             throw "Projektdatei fehlt: $required. Bewerbius vollstaendig entpacken oder auschecken."
         }
@@ -86,7 +86,7 @@ try {
     } elseif ($probe -ne 0) {
         throw 'Webhook-Pruefung nicht eindeutig. Kein Workflow wurde importiert oder ersetzt.'
     } else {
-        Write-Host 'KI-Webhook bereits eingerichtet. Kein Neuimport.'
+        Write-Host 'KI-Webhook bereits eingerichtet. Kein Neuimport. Fuer Lebenslaeufe bei einem Update den separaten Workflow gemaess docs/n8n-setup.md importieren oder aktualisieren.'
     }
     $url = "http://localhost:$port"
     $healthy = $false
