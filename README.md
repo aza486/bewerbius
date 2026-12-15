@@ -2,9 +2,9 @@
 
 ![Bewerbius – Bewerbung in Rekordzeit](docs/screenshots/cover.webp)
 
-> **v0.5.0 · Beta · Phase 4**
+> **v0.6.0-rc.1 · Beta · Phase 5**
 >
-> Die Windows-Komplettinstallation, die Editor-Einführung und die Anschreibengenerierung mit GPT-6 Luna wurden erfolgreich erprobt. Die Version 0.5.0 ist der funktionale Beta-Meilenstein; die abschließende Sicherheits- und Drittanbieterprüfung vor einer regulären Veröffentlichung steht noch aus. Lebenslaufoptimierung ist noch nicht verfügbar.
+> Die Anschreibengenerierung mit GPT-6 Luna wurde in v0.5.0 erfolgreich erprobt. v0.6.0-rc.1 ergänzt die stellenbezogene Optimierung vorhandener Lebenslauf-PDFs. Die echte n8n-/Browser-Abnahme und die Sicherheits- und Drittanbieterprüfung stehen noch aus.
 
 Bewerbius ist eine lokal betriebene Anwendung für individuelle KI-gestützte Bewerbungsanschreiben. Statt ein generisches Dokument zu erzeugen, verwendet Bewerbius eine eigene PDF-Vorlage, ein strukturiertes Kompetenzprofil und eine Stellenanzeige. Ziel ist es, die Inhalte auf die Stelle abzustimmen und das vorhandene Design zu erhalten.
 
@@ -103,12 +103,22 @@ npm run test:guides
 
 Die Tests verwenden simulierte KI-Antworten und lokale Beispieldaten, keine OpenAI-API-Schlüssel. Der echte Installations- und Bewerbungstest bleibt davon unabhängig. Die [Release-Checkliste](docs/release-checklist.md) enthält die Abnahmekriterien.
 
+## Lebenslaufoptimierung (v0.6)
+
+1. Vorhandenes textbasiertes CV-PDF importieren und den Dokumenttyp Lebenslauf wählen.
+2. KI-Erkennung oder lokale Vorschläge starten, Kategorien prüfen, gesammelt übernehmen und geeignete Beschreibungen ausdrücklich freigeben. Speichern.
+3. Unter Erstellen → Lebenslauf optimieren die Stellenbeschreibung eingeben und der Übermittlung zustimmen. Ein gespeichertes Kompetenzprofil ist erforderlich.
+4. Luna schlägt Umformulierungen ausschließlich für freigegebene Beschreibungen vor. Passende bereits im Original vorkommende Kompetenznamen dienen als Relevanzhinweise. Keine automatische Übernahme neuer Fakten aus anderen Stationen.
+5. Textvorschläge prüfen oder bearbeiten, Layoutvorschau aktualisieren, Inhalt bestätigen und PDF herunterladen. Originalvorlage bleibt unverändert.
+
+Der separate Workflow `workflows/bewerbius-resume-v1.json` (v1.1) muss in bestehenden Installationen importiert bzw. aktualisiert werden. Der Anschreiben-Workflow bleibt unverändert. Siehe [n8n-Setup](docs/n8n-setup.md). Fakten- und Layoutprüfungen reduzieren Risiken, sind aber keine semantische Wahrheitsgarantie; Nutzer müssen jede Aussage prüfen. Neue Layouts und mitgelieferte Designs folgen in v0.7.
+
 ## Roadmap
 
 | Version | Schwerpunkt |
 | --- | --- |
 | 0.5.0 | Lokale Anschreibengenerierung, Komplettinstallation und Onboarding |
-| 0.6.0 | Stellenbezogene Optimierung vorhandener Lebenslauf-PDFs (geplant) |
+| 0.6.0 | Stellenbezogene Optimierung vorhandener Lebenslauf-PDFs (Release Candidate, praktische Abnahme offen) |
 | 0.7.0 | Dynamische Lebenslauf- und Anschreibenerstellung aus Kompetenzprofil und Stellenangebot, mit einer kleinen Auswahl mitgelieferter Designvorlagen für Nutzer ohne eigene Dokumente (geplant) |
 | 0.8.0 | UX, Performance und Stabilität (geplant) |
 | 1.0.0 | Vollständiger Release (geplant) |
