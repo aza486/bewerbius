@@ -1,6 +1,6 @@
-# Bewerbius – Installation und Betrieb (v0.5.0-rc.1)
+# Bewerbius – Installation und Betrieb (v0.5.0)
 
-Diese Anleitung beschreibt die lokale Windows-Komplettinstallation. Der Release-Kandidat ist noch nicht öffentlich freigegeben. Die vorhandene Serverinstallation mit eigenem n8n ist ein separater Betriebsweg; siehe [n8n-Setup](n8n-setup.md).
+Diese Anleitung beschreibt die lokale Windows-Komplettinstallation. Die Version 0.5.0 ist der funktionale Beta-Meilenstein; die abschließenden Freigabeprüfungen stehen noch aus. Die vorhandene Serverinstallation mit eigenem n8n ist ein separater Betriebsweg; siehe [n8n-Setup](n8n-setup.md).
 
 ## Voraussetzungen
 

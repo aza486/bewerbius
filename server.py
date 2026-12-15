@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from pdf_engine import analyze,render,PDFError,MAX_BYTES
 from font_library import catalogue,save_font,delete_font,FontError,MAX_FONT_BYTES
 
-VERSION='0.5.0-rc.1'
+VERSION='0.5.0'
 app=FastAPI(title='Bewerbius – PDF Engine',version=VERSION)
 DATA=Path(os.environ.get('TEMPLATE_DIR','data/templates'))
 class Edit(BaseModel):

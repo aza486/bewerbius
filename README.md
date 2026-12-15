@@ -2,9 +2,9 @@
 
 ![Bewerbius – Bewerbung in Rekordzeit](docs/screenshots/cover.webp)
 
-> **v0.5.0-rc.1 · Release Candidate · Phase 4**
+> **v0.5.0 · Beta · Phase 4**
 >
-> Die Windows-Komplettinstallation und die Editor-Einführung wurden im privaten Entwicklungstest erprobt. Die öffentliche Freigabe steht noch aus (Lizenzentscheidung, abschließende Tests und Release-Abnahme). Lebenslaufoptimierung ist noch nicht verfügbar.
+> Die Windows-Komplettinstallation, die Editor-Einführung und die Anschreibengenerierung mit GPT-6 Luna wurden erfolgreich erprobt. Die Version 0.5.0 ist der funktionale Beta-Meilenstein; die abschließende Sicherheits- und Drittanbieterprüfung vor einer regulären Veröffentlichung steht noch aus. Lebenslaufoptimierung ist noch nicht verfügbar.
 
 Bewerbius ist eine lokal betriebene Anwendung für individuelle KI-gestützte Bewerbungsanschreiben. Statt ein generisches Dokument zu erzeugen, verwendet Bewerbius eine eigene PDF-Vorlage, ein strukturiertes Kompetenzprofil und eine Stellenanzeige. Ziel ist es, die Inhalte auf die Stelle abzustimmen und das vorhandene Design zu erhalten.
 
@@ -58,7 +58,7 @@ flowchart LR
 
 Für die lokale Einzelplatzinstallation brauchst du Docker Desktop mit WSL 2 und Linux-Containern, einen Internetzugang zum erstmaligen Laden der Abhängigkeiten sowie für KI-Funktionen einen eigenen OpenAI-API-Key mit API-Abrechnung. Python, Node.js und ein separates n8n müssen nicht auf dem PC installiert werden.
 
-1. Vollständiges Bewerbius-Repository auschecken oder einen vertrauenswürdigen Release-Quellcode entpacken. Der Release-Kandidat ist noch nicht zur regulären Nutzung freigegeben.
+1. Vollständiges Bewerbius-Repository auschecken oder einen vertrauenswürdigen Release-Quellcode entpacken. Die abschließenden Freigabeprüfungen stehen noch aus.
 2. Docker Desktop starten.
 3. `Start-Bewerbius.cmd` öffnen. Die Systemvoraussetzungen werden geprüft und die lokalen Container eingerichtet.
 4. Bei Bedarf die KI-Einrichtung bestätigen und den OpenAI-API-Key verdeckt im Terminal eingeben. Die Einrichtung lässt sich überspringen und später nachholen.
@@ -109,7 +109,7 @@ Die Tests verwenden simulierte KI-Antworten und lokale Beispieldaten, keine Open
 | --- | --- |
 | 0.5.0 | Lokale Anschreibengenerierung, Komplettinstallation und Onboarding |
 | 0.6.0 | Stellenbezogene Optimierung vorhandener Lebenslauf-PDFs (geplant) |
-| 0.7.0 | Dynamische Lebenslauferstellung (geplant) |
+| 0.7.0 | Dynamische Lebenslauf- und Anschreibenerstellung aus Kompetenzprofil und Stellenangebot, mit einer kleinen Auswahl mitgelieferter Designvorlagen für Nutzer ohne eigene Dokumente (geplant) |
 | 0.8.0 | UX, Performance und Stabilität (geplant) |
 | 1.0.0 | Vollständiger Release (geplant) |
 
