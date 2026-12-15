@@ -6,8 +6,41 @@ const fields={company_name:'Unternehmen',company_address:'Anschrift',company_rec
 let requiredPolicy=null;
 const resumeCategories={unknown:'Nicht zugeordnet',heading:'Überschrift',personal:'Persönliche Daten',period:'Zeitraum',employer:'Arbeitgeber',role:'Berufsbezeichnung',education:'Ausbildung',certification:'Zertifikat',language:'Sprache / Niveau',mixed:'Gemischte Fakten',experience:'Tätigkeiten',project:'Projektbeschreibung',skills:'Kenntnisse',summary:'Kurzprofil'};
 const resumeEditable=new Set(['experience','project','skills','summary']);
-let resumeSuggestions=new Map();
+let resumeSuggestions=new Map(),resumeSelected=new Set();
 const isResume=()=>$('type').value==='resume';
+function resumeReviewEligible(b,s){const r=rule(b);return !!s&&s.category!=='unknown'&&r.mode==='locked'&&(!r.resume_category||r.resume_category==='unknown')}
+function paintResumeReview(){
+  const root=$('resumeReview'),list=$('resumeReviewList');
+  root.hidden=!isResume()||!resumeSuggestions.size;
+  if(root.hidden)return;
+  list.replaceChildren();let count=0,total=0;
+  for(const p of info.pages)for(const b of p.blocks){
+    const s=resumeSuggestions.get(b.id);if(!s)continue;
+    const eligible=resumeReviewEligible(b,s);if(eligible){total++;if(resumeSelected.has(b.id))count++}
+    const row=make('label',undefined,'resume-review-row'),check=make('input');check.type='checkbox';check.checked=eligible&&resumeSelected.has(b.id);check.disabled=!eligible;
+    check.onchange=()=>{if(check.checked)resumeSelected.add(b.id);else resumeSelected.delete(b.id);paintResumeReview()};
+    const body=make('span');body.append(make('strong',resumeCategories[s.category]+(s.editable_candidate?' · potenziell bearbeitbar':' · gesperrt')),make('span',b.text.slice(0,240)+(b.text.length>240?' …':'')),make('small',b.id+' · '+(s.source==='ai'?'KI':'Lokal')+(!eligible?' · nicht automatisch übernehmbar':'')));
+    row.append(check,body);list.append(row);
+  }
+  $('resumeReviewTitle').textContent=count+' von '+total+' neuen Zuordnungen ausgewählt';
+  $('resumeApplyAll').disabled=count===0;
+}
+function loadResumeSuggestions(data){
+  resumeSuggestions=new Map(data.suggestions.map(x=>[x.block_id,x]));
+  resumeSelected=new Set(info.pages.flatMap(p=>p.blocks.filter(b=>resumeReviewEligible(b,resumeSuggestions.get(b.id))).map(b=>b.id)));
+  $('resumeBulkAdapt').checked=false;paint();detail();
+}
+function applyResumeSuggestions(){
+  if(!isResume()||!info||busy)return;
+  const adapt=$('resumeBulkAdapt').checked;
+  if(adapt&&!confirm('Die ausgewählten als bearbeitbar vorgeschlagenen Beschreibungen werden für die spätere KI-Anpassung freigegeben. Hast du die Inhalte geprüft?'))return;
+  let count=0;
+  for(const p of info.pages)for(const b of p.blocks){
+    const s=resumeSuggestions.get(b.id);if(!resumeSelected.has(b.id)||!resumeReviewEligible(b,s))continue;
+    const r=rule(b);rules.set(b.id,{...r,resume_category:s.category,mode:adapt&&s.editable_candidate&&b.editable&&resumeEditable.has(s.category)?'adapt':'locked',field:''});trials.delete(b.id);count++;
+  }
+  resumeSelected.clear();$('resumeBulkAdapt').checked=false;change();paint();detail();setStatus(count+' Zuordnungen übernommen. Bitte speichern.','success');
+}
 function resumeCanEdit(b,r){const suggestion=resumeSuggestions.get(b.id);return b.editable&&resumeEditable.has(r.resume_category)&&(!suggestion||suggestion.category==='unknown'||resumeEditable.has(suggestion.category))}
 function resumeModeAllowed(b,r,mode){return mode==='locked'||(b.editable&&(!isResume()||(['manual','adapt'].includes(mode)&&resumeCanEdit(b,r))))}
 function resumePanels(){
@@ -26,7 +59,7 @@ function resumeDetail(b,r){
   if(!isResume())return;
   $('resumeCategory').value=r.resume_category||'unknown';
   const s=resumeSuggestions.get(b.id);
-  $('resumeSuggestion').textContent=s?'Lokaler Vorschlag: '+resumeCategories[s.category]+'. Keine automatische Freigabe.':'Noch kein lokaler Vorschlag. Kategorie manuell zuordnen oder Vorschläge laden.';
+  $('resumeSuggestion').textContent=s?(s.source==='ai'?'KI-Vorschlag: ':'Lokaler Vorschlag: ')+resumeCategories[s.category]+'. Keine automatische Freigabe.':'Noch kein lokaler Vorschlag. Kategorie manuell zuordnen oder Vorschläge laden.';
   $('resumeAccept').hidden=!s||s.category==='unknown'||s.category===r.resume_category;
   if(r.mode!=='locked'&&!resumeModeAllowed(b,r,r.mode))$('resumeSuggestion').textContent+=' Bestehende Zuordnung ist nicht zulässig. Bitte sperren oder Kategorie neu bestätigen.';
 }
@@ -146,7 +179,7 @@ function initQuick(){
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(quickChoice||dragChoice)){clearQuick();e.preventDefault()}});
   for(const id of ['navTemplates','navProfile','navGenerate'])$(id).addEventListener('click',clearQuick);
 }
-function paint(){if(!info)return;const p=info.pages[page],q=$('search').value.toLowerCase();$('overlays').replaceChildren();$('blocks').replaceChildren();for(const b of p.blocks){const r=rule(b);const title=r.label||b.text.replace(/\s+/g,' ');const el=make('button',undefined,`region ${r.mode}${b.id===selected?' active':''}`);el.dataset.id=b.id;el.title=`${b.id}: ${title} · ${quickModeLabel(r)}`;el.setAttribute('aria-label',el.title);el.setAttribute('aria-pressed',String(b.id===selected));place(el,b.bbox,p);attachQuickTarget(el,b,true);$('overlays').append(el);if(q&&!`${b.text} ${r.label} ${b.id} ${isResume()?resumeCategories[r.resume_category||'unknown']:''}`.toLowerCase().includes(q))continue;const item=make('button',undefined,`block ${r.mode}${b.id===selected?' active':''}`);item.dataset.id=b.id;const content=make('span',undefined,'snippet');content.append(make('span',title),make('small',`${b.id} · ${quickModeLabel(r)}${!b.editable?' · technisch gesperrt':''}${isResume()&&resumeSuggestions.has(b.id)?' · Vorschlag: '+resumeCategories[resumeSuggestions.get(b.id).category]:''}`));item.append(make('span',undefined,'dot'),content);attachQuickTarget(item,b,false);$('blocks').append(item)}const b=current();if(b){const r=rule(b);if(r.mode!=='locked'){const box=make('div',undefined,`area-outline ${r.mode}`);place(box,r.area||b.area,p);$('overlays').append(box)}}}
+function paint(){if(!info)return;paintResumeReview();const p=info.pages[page],q=$('search').value.toLowerCase();$('overlays').replaceChildren();$('blocks').replaceChildren();for(const b of p.blocks){const r=rule(b);const title=r.label||b.text.replace(/\s+/g,' ');const el=make('button',undefined,`region ${r.mode}${b.id===selected?' active':''}`);el.dataset.id=b.id;el.title=`${b.id}: ${title} · ${quickModeLabel(r)}`;el.setAttribute('aria-label',el.title);el.setAttribute('aria-pressed',String(b.id===selected));place(el,b.bbox,p);attachQuickTarget(el,b,true);$('overlays').append(el);if(q&&!`${b.text} ${r.label} ${b.id} ${isResume()?resumeCategories[r.resume_category||'unknown']:''}`.toLowerCase().includes(q))continue;const item=make('button',undefined,`block ${r.mode}${b.id===selected?' active':''}`);item.dataset.id=b.id;const content=make('span',undefined,'snippet');content.append(make('span',title),make('small',`${b.id} · ${quickModeLabel(r)}${!b.editable?' · technisch gesperrt':''}${isResume()&&resumeSuggestions.has(b.id)?' · Vorschlag: '+resumeCategories[resumeSuggestions.get(b.id).category]:''}`));item.append(make('span',undefined,'dot'),content);attachQuickTarget(item,b,false);$('blocks').append(item)}const b=current();if(b){const r=rule(b);if(r.mode!=='locked'){const box=make('div',undefined,`area-outline ${r.mode}`);place(box,r.area||b.area,p);$('overlays').append(box)}}}
 function select(id,scroll){selected=id;paint();detail();if(scroll){const e=[...$('blocks').children].find(x=>x.dataset.id===id);if(e)e.scrollIntoView({block:'nearest',inline:'nearest'})}}
 function detail(){const b=current();$('detail').hidden=!b;if(!b)return;const r=rule(b);paintSplit(b);$('blockTitle').textContent=b.id;$('technical').textContent=b.editable?'Bearbeitbar':'Technisch gesperrt';$('label').value=r.label;$('original').value=b.text;$('metrics').textContent=`${b.font} · ${b.font_size.toFixed(2)} pt · ${b.line_count} Zeilen · ca. ${b.estimated_characters} Zeichen (automatische Fläche, Orientierung)`;$('mode').value=r.mode;$('mode').disabled=!b.editable&&!isResume();resumeDetail(b,r);$('fieldBox').hidden=r.mode!=='field';for(const o of $('field').options){if(['company_street','company_postal_city'].includes(o.value))o.hidden=o.value!==r.field;};$('field').value=r.field||'';$('instructionBox').hidden=!['adapt','generate'].includes(r.mode);$('instruction').value=r.instruction;$('editBox').hidden=r.mode==='locked';$('textLabel').textContent=r.mode==='manual'?'Manueller Ersatztext':'Optionaler Testtext';$('text').value=r.mode==='manual'?r.manual_text:(trials.get(b.id)||'');$('textHelp').textContent=r.mode==='manual'?'Wird in der Konfiguration gespeichert. Leerer Text entfernt den Bereich.':'Nur für diesen Test; leer lässt den Originaltext stehen. Keine KI-Anfrage.';$('scale').value=String(r.min_font_scale);$('fallback').checked=r.allow_font_fallback;$('coords').replaceChildren();(r.area||b.area).forEach((val,i)=>{const label=make('label',['Links (pt)','Oben (pt)','Rechts (pt)','Unten (pt)'][i]);const input=make('input');input.type='number';input.step='0.0001';input.value=val;input.onchange=()=>{if(input.value===''||!Number.isFinite(input.valueAsNumber)){input.value=(r.area||b.area)[i];return}r.area=[...(r.area||b.area)];r.area[i]=input.valueAsNumber;change();paint()};label.append(input);$('coords').append(label)})}
 function paintSplit(b){
@@ -196,7 +229,9 @@ $('name').oninput=change;$('type').onchange=()=>{clearQuick();resumeSuggestions=
 for(const [v,t] of Object.entries(resumeCategories)){const o=make('option',t);o.value=v;$('resumeCategory').append(o)}
 $('resumeCategory').onchange=()=>{const b=current();if(b)assignResumeCategory(b,$('resumeCategory').value)};
 $('resumeAccept').onclick=()=>{const b=current();if(b&&resumeSuggestions.has(b.id))assignResumeCategory(b,resumeSuggestions.get(b.id).category)};
-$('resumeSuggest').onclick=()=>{if(!isResume()||!info)return;run(async()=>{const data=await(await api(ep()+'/resume-suggestions',json('POST',{splits}))).json();resumeSuggestions=new Map(data.suggestions.map(x=>[x.block_id,x]));paint();detail();setStatus('Lokale Vorschläge geladen. Jeden Bereich einzeln prüfen und bestätigen.','success')})};
+$('resumeSuggest').onclick=()=>{if(!isResume()||!info)return;run(async()=>{loadResumeSuggestions(await(await api(ep()+'/resume-suggestions',json('POST',{splits}))).json());setStatus('Lokale Vorschläge geladen. Bitte prüfen und gesammelt übernehmen.','success')})};
+$('resumeAI').onclick=()=>{if(!isResume()||!info||busy)return;if(!confirm('Ausgewählte, lokal nicht eindeutig geschützte Textblöcke aus deinem Lebenslauf werden über n8n an OpenAI gesendet. Diese können personenbezogene Angaben enthalten. Fortfahren?'))return;run(async()=>{setStatus('KI klassifiziert Textbereiche …');loadResumeSuggestions(await(await api(ep()+'/resume-ai-suggestions',json('POST',{splits,consent:true}))).json());setStatus('KI-Vorschläge geladen. Bitte prüfen und gesammelt übernehmen.','success')})};
+$('resumeApplyAll').onclick=applyResumeSuggestions;
 $('prev').onclick=()=>{if(page>0){page--;showPage()}};$('next').onclick=()=>{if(page<info.pages.length-1){page++;showPage()}};
 $('label').oninput=()=>{rule(current()).label=$('label').value;change();paint()};
 $('mode').onchange=()=>{const b=current(),r=rule(b);if(!resumeModeAllowed(b,r,$('mode').value)){detail();return}r.mode=$('mode').value;change();paint();detail()};
